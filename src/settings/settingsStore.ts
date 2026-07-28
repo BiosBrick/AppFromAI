@@ -4,15 +4,15 @@ import { getDefaultOllamaBaseUrl, getDefaultOllamaModel } from '../config';
 const KEY = 'afi:settings:v1';
 
 export type AppSettings = {
-  provider: 'ollama' | 'openai' | 'claude';
+  provider: 'ollama' | 'openai' | 'llm';
   ollamaUrl: string;
   ollamaModel: string;
   openaiUrl: string;
   openaiKey: string;
   openaiModel: string;
-  claudeBaseUrl: string;
-  claudeApiKey: string;
-  claudeModel: string;
+  llmBaseUrl: string;
+  llmApiKey: string;
+  llmModel: string;
   /** '' = auto-detect from system locale */
   language: string;
 };
@@ -25,9 +25,9 @@ export function defaultSettings(): AppSettings {
     openaiUrl: '',
     openaiKey: '',
     openaiModel: 'gpt-4o-mini',
-    claudeBaseUrl: 'https://api.anthropic.com/v1',
-    claudeApiKey: '',
-    claudeModel: 'claude-sonnet-4-20250514',
+    llmBaseUrl: 'https://api.anthropic.com/v1',
+    llmApiKey: '',
+    llmModel: 'claude-sonnet-4-20250514',
     language: '',
   };
 }
@@ -37,9 +37,16 @@ export async function loadSettings(): Promise<AppSettings> {
     const raw = await AsyncStorage.getItem(KEY);
     if (raw) {
       const loaded = { ...defaultSettings(), ...(JSON.parse(raw) as Partial<AppSettings>) };
-      // Se il provider salvato è uno rimosso, resetta a ollama
-      if (!['ollama', 'openai', 'claude'].includes(loaded.provider)) {
+      // Migrate legacy claude provider to generic llm provider
+      if (loaded.provider === 'claude') loaded.provider = 'llm';
+      if (!['ollama', 'openai', 'llm'].includes(loaded.provider)) {
         loaded.provider = 'ollama';
+      }
+      // Migrate legacy claude fields to llm fields
+      if (loaded.claudeBaseUrl && !loaded.llmBaseUrl) {
+        loaded.llmBaseUrl = loaded.claudeBaseUrl;
+        loaded.llmApiKey = loaded.claudeApiKey || '';
+        loaded.llmModel = loaded.claudeModel || 'claude-sonnet-4-20250514';
       }
       return loaded;
     }

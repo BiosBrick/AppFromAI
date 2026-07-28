@@ -86,12 +86,12 @@ export default function GeneraScreen() {
               ollamaBaseUrl: settings.ollamaUrl || undefined,
               ollamaModel: settings.ollamaModel || undefined,
             }
-          : settings.provider === 'claude'
+          : settings.provider === 'llm'
           ? {
-              apiProvider: 'claude',
-              claudeBaseUrl: settings.claudeBaseUrl || undefined,
-              claudeApiKey: settings.claudeApiKey || undefined,
-              claudeModel: settings.claudeModel || 'claude-sonnet-4-20250514',
+              apiProvider: 'llm',
+              llmBaseUrl: settings.llmBaseUrl || undefined,
+              llmApiKey: settings.llmApiKey || undefined,
+              llmModel: settings.llmModel || undefined,
             }
           : {
               apiUrl: settings.openaiUrl || undefined,
@@ -124,8 +124,8 @@ export default function GeneraScreen() {
   const providerLabel =
     settings.provider === 'ollama'
       ? settings.ollamaModel || 'Ollama'
-      : settings.provider === 'claude'
-      ? settings.claudeModel || 'Claude'
+      : settings.provider === 'llm'
+      ? settings.llmModel || 'LLM Provider'
       : settings.openaiModel || 'OpenAI';
 
   return (
@@ -154,7 +154,7 @@ export default function GeneraScreen() {
           <View style={s.topBar}>
             <View style={s.topBarLeft}>
               <Animated.View style={[s.orb, { opacity: loading ? pulseAnim : 1 }]} />
-              <Text style={s.brand}>AppFromAI</Text>
+               <Text style={s.brand}>MetaApp</Text>
             </View>
             <View style={s.modelPill}>
               <View style={s.modelDot} />
