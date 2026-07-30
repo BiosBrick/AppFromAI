@@ -78,10 +78,10 @@ export default function SettingsScreen() {
     ? `${currentLangObj.flag}  ${currentLangObj.label}`
     : '🌐  Auto';
 
-  const providerHint = (p: 'ollama' | 'openai' | 'claude') => {
+  const providerHint = (p: 'ollama' | 'openai' | 'llm') => {
     if (p === 'ollama') return settings.ollamaUrl || 'Non configurato';
     if (p === 'openai') return settings.openaiUrl || 'Non configurato';
-    return settings.claudeModel || 'Non configurato';
+    return settings.llmModel || 'Non configurato';
   };
 
   return (
@@ -121,11 +121,11 @@ export default function SettingsScreen() {
             onPress={() => router.push('/settings/openai')}
           />
           <NavRow
-            label="Claude"
-            hint={providerHint('claude')}
-            active={settings.provider === 'claude'}
+            label="LLM Provider"
+            hint={providerHint('llm')}
+            active={settings.provider === 'llm'}
             last
-            onPress={() => router.push('/settings/claude')}
+            onPress={() => router.push('/settings/llm')}
           />
         </Section>
 

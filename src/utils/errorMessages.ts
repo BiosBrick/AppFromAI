@@ -8,12 +8,12 @@ export function toUserMessage(error: unknown, scope: string): string {
     if (msg.includes('401') || msg.includes('403')) return 'Autenticazione Ollama fallita.';
     return 'Ollama ha risposto con un errore.';
   }
-  if (scope.startsWith('aiClient.claude')) {
+  if (scope.startsWith('aiClient.llm')) {
     if (msg.includes('Network Error') || msg.includes('ECONNREFUSED') || msg.includes('ETIMEDOUT'))
-      return 'Impossibile connettersi a Claude API, controlla connessione e URL.';
-    if (msg.includes('401') || msg.includes('403')) return 'API key Claude non valida o scaduta.';
-    if (msg.includes('429')) return 'Limite di richieste Claude raggiunto, riprova tra poco.';
-    return 'Claude ha risposto con un errore.';
+      return 'Impossibile connettersi al provider LLM, controlla connessione e URL.';
+    if (msg.includes('401') || msg.includes('403')) return 'API key non valida o scaduta.';
+    if (msg.includes('429')) return 'Limite di richieste raggiunto, riprova tra poco.';
+    return 'Il provider LLM ha risposto con un errore.';
   }
   if (scope.startsWith('aiClient.openai')) {
     if (msg.includes('Network Error') || msg.includes('ECONNREFUSED'))

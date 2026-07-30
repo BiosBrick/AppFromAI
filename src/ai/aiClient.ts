@@ -1,31 +1,31 @@
 import axios from 'axios';
 import { buildModuleGenerationPrompt, getJsonResponseRetryHint } from './modulePrompt';
 import { pickMockModule } from './mockModules';
+import { matchTemplate } from './templateMatcher';
 import type { GeneratedModulePayload } from '../types/generatedModule';
 import { reportGenAppError } from '../debug/genAppDebug';
 import { validateGeneratedModule } from '../modules/moduleValidator';
+import { runTwoAgentPipeline } from './pipeline';
 
 export type AiClientOptions = {
   /** Se true, nessuna chiamata HTTP: solo mock euristici su keyword. */
   useMock: boolean;
   /** Lingua UI da usare nei moduli generati (es. 'it', 'en', 'es'). Default 'it'. */
   language?: string;
-  /**
-   * Se useMock è false e `ollamaBaseUrl` è valorizzato → usa Ollama `/api/chat`.
-   * Altrimenti usa Claude Messages API oppure OpenAI-compatible (chat completions).
-   */
+  /** URL endpoint Ollama. Se valorizzato → usa Ollama `/api/chat`. */
   ollamaBaseUrl?: string;
   ollamaModel?: string;
   /** URL endpoint OpenAI-compatible (es. https://api.openai.com/v1/chat/completions). */
   apiUrl?: string;
   apiKey?: string;
   apiModel?: string;
-  apiProvider?: 'openai' | 'claude';
+  /** Generico Anthropic-compatible provider. Se valorizzato → usa `/messages`. */
+  apiProvider?: 'openai' | 'llm';
   apiMaxTokens?: number;
   apiExtraBody?: Record<string, unknown>;
-  claudeBaseUrl?: string;
-  claudeApiKey?: string;
-  claudeModel?: string;
+  llmBaseUrl?: string;
+  llmApiKey?: string;
+  llmModel?: string;
 };
 
 type HttpResponseLike = {
@@ -126,7 +126,7 @@ ERRORE RUNTIME — variabile non dichiarata o fuori scope:
 `
     : '';
 
-  return `Devi rigenerare da zero un modulo AppFromAI valido per questa richiesta:
+  return `Devi rigenerare da zero un modulo MetaApp valido per questa richiesta:
 ${userPrompt.trim()}
 
 La risposta precedente non era valida:
@@ -416,19 +416,19 @@ async function generateWithOpenAICompatible(
   return { ok: false, error: 'Il provider AI non ha generato un modulo valido, riprova o semplifica la richiesta.' };
 }
 
-async function generateWithClaude(
+async function generateWithLLM(
   userPrompt: string,
   baseUrl: string,
   apiKey: string | undefined,
   model = 'claude-sonnet-4-20250514',
-  providerLabel: 'claude' = 'claude',
+  providerLabel: 'llm' = 'llm',
   language?: string
 ): Promise<{ ok: true; data: GeneratedModulePayload } | { ok: false; error: string }> {
   const key = apiKey?.trim();
   const trimmedBase = baseUrl.trim().replace(/\/+$/, '');
   const root = trimmedBase || 'https://api.anthropic.com/v1';
   if (!key) {
-    return { ok: false, error: 'Claude API: inserisci una API key Anthropic nelle impostazioni.' };
+    return { ok: false, error: 'LLM API: inserisci una API key Anthropic-compatible nelle impostazioni.' };
   }
 
   const url = root.endsWith('/v1') ? joinUrl(root, 'messages') : joinUrl(root, 'v1/messages');
@@ -468,12 +468,12 @@ async function generateWithClaude(
 
       if (res.status < 200 || res.status >= 300) {
         const detail = JSON.stringify(res.data).slice(0, 500);
-        reportGenAppError(`aiClient.${providerLabel}.http`, `Claude HTTP ${res.status}`, { status: res.status, detail });
+        reportGenAppError(`aiClient.${providerLabel}.http`, `LLM HTTP ${res.status}`, { status: res.status, detail });
         const msg = res.status === 401 || res.status === 403
-          ? 'API key Claude non valida o scaduta.'
+          ? 'API key LLM non valida o scaduta.'
           : res.status === 429
-          ? 'Limite di richieste Claude raggiunto, riprova tra poco.'
-          : 'Claude ha risposto con un errore.';
+          ? 'Limite di richieste raggiunto, riprova tra poco.'
+          : 'Il provider LLM ha risposto con un errore.';
         return { ok: false, error: msg };
       }
 
@@ -486,7 +486,7 @@ async function generateWithClaude(
 
       lastContent = content;
       if (!content) {
-        lastGenerationError = 'risposta vuota dal modello Claude';
+        lastGenerationError = 'risposta vuota dal modello LLM';
         reportGenAppError(`aiClient.${providerLabel}.emptyContent`, lastGenerationError, {
           attempt: attempt + 1,
         });
@@ -516,44 +516,216 @@ async function generateWithClaude(
       return { ok: true, data: validated.module };
     }
 
-    return { ok: false, error: 'Claude non ha generato un modulo valido, riprova o semplifica la richiesta.' };
+    return { ok: false, error: 'Il provider LLM non ha generato un modulo valido, riprova o semplifica la richiesta.' };
   } catch (e) {
     const err = e as Error & { code?: string };
     reportGenAppError(`aiClient.${providerLabel}.catch`, e, { apiUrl: url.slice(0, 120), code: err.code, model });
     if (err.message?.includes('Network Error') || err.code === 'ECONNREFUSED') {
-      return { ok: false, error: 'Impossibile connettersi a Claude API, controlla connessione e URL.' };
+      return { ok: false, error: 'Impossibile connettersi all\'API LLM, controlla connessione e URL.' };
     }
-    return { ok: false, error: 'Claude ha risposto con un errore.' };
+    return { ok: false, error: 'Il provider LLM ha risposto con un errore.' };
   }
+}
+
+async function callProviderForPipeline(
+  prompt: string,
+  baseUrl: string,
+  model: string,
+  _opts?: Record<string, unknown>
+): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  const root = normalizeOllamaBase(baseUrl);
+  if (!root) return { ok: false, error: 'URL Ollama non valido.' };
+
+  const url = root.endsWith('/api') ? `${root}/chat` : `${root}/api/chat`;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const apikey = _opts?.apiKey as string | undefined;
+  if (apikey?.trim()) headers.Authorization = `Bearer ${apikey.trim()}`;
+
+  try {
+    const res = await axios.post(
+      url,
+      {
+        model: model.trim() || 'gemma4e4',
+        messages: [{ role: 'user' as const, content: prompt }],
+        stream: false,
+        format: 'json',
+        options: { temperature: 0.2, num_ctx: 8192, num_predict: 8192 },
+      },
+      { headers, timeout: 240_000, validateStatus: () => true }
+    );
+
+    if (res.status < 200 || res.status >= 300) {
+      return { ok: false, error: `Ollama HTTP ${res.status}` };
+    }
+
+    const content = res.data?.message?.content ?? '';
+    if (!content.trim()) return { ok: false, error: 'Risposta vuota' };
+
+    try {
+      return { ok: true, data: parseStrictJson(content) };
+    } catch (e) {
+      reportGenAppError('aiClient.ollama.pipelineParse', e, {});
+      return { ok: false, error: `JSON non valido: ${(e as Error).message}` };
+    }
+  } catch (e) {
+    const err = e as Error & { code?: string };
+    if (err.code === 'ECONNREFUSED' || err.message?.includes('Network Error')) {
+      return { ok: false, error: 'Impossibile connettersi a Ollama.' };
+    }
+    return { ok: false, error: `Ollama errore: ${err.message}` };
+  }
+}
+
+async function callProviderOpenAIPipeline(
+  prompt: string,
+  apiUrl: string,
+  apiKey?: string,
+  apiModel?: string,
+): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  try {
+    const res = await axios.post(
+      apiUrl,
+      {
+        model: apiModel || 'gpt-4o-mini',
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.2,
+      },
+      { headers, timeout: 120_000, validateStatus: () => true }
+    );
+
+    if (res.status < 200 || res.status >= 300) return { ok: false, error: `HTTP ${res.status}` };
+
+    const data = res.data as Record<string, unknown>;
+    const choices = Array.isArray(data.choices) ? (data.choices as any[]) : [];
+    const msg = choices[0]?.message as Record<string, unknown> | undefined;
+    const content = String(msg?.content ?? '');
+    if (!content.trim()) return { ok: false, error: 'Risposta vuota' };
+
+    try {
+      return { ok: true, data: parseStrictJson(String(content)) };
+    } catch (e) {
+      return { ok: false, error: `JSON non valido: ${(e as Error).message}` };
+    }
+  } catch (e) {
+    return { ok: false, error: `Errore API: ${(e as Error).message}` };
+  }
+}
+
+async function callProviderLLMPipeline(
+  prompt: string,
+  baseUrl: string,
+  apiKey: string | undefined,
+  model = 'claude-sonnet-4-20250514',
+): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  const key = apiKey?.trim();
+  if (!key) return { ok: false, error: 'LLM API: nessuna chiave inserita.' };
+
+  const trimmedBase = baseUrl.trim().replace(/\/+$/, '');
+  const root = trimmedBase || 'https://api.anthropic.com/v1';
+  const url = root.endsWith('/v1') ? joinUrl(root, 'messages') : joinUrl(root, 'v1/messages');
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'x-api-key': key,
+    'anthropic-version': '2023-06-01',
+  };
+
+  try {
+    const res = await axios.post(
+      url,
+      { model: model.trim(), max_tokens: 8192, temperature: 0.2, messages: [{ role: 'user', content: prompt }] },
+      { headers, timeout: 180_000, validateStatus: () => true }
+    );
+
+    if (res.status < 200 || res.status >= 300) return { ok: false, error: `LLM HTTP ${res.status}` };
+
+    const data = res.data as Record<string, unknown>;
+    const blocks = Array.isArray(data.content) ? (data.content as any[]) : [];
+    const content = blocks.map((b: any) => (b.type === 'text' ? b.text : '')).join('').trim();
+    if (!content) return { ok: false, error: 'Risposta vuota LLM' };
+
+    try {
+      return { ok: true, data: parseStrictJson(content) };
+    } catch (e) {
+      return { ok: false, error: `JSON non valido: ${(e as Error).message}` };
+    }
+  } catch (e) {
+    return { ok: false, error: `Errore LLM: ${(e as Error).message}` };
+  }
+}
+
+function buildProviderCaller(opts: AiClientOptions) {
+  const ollamaUrl = opts.ollamaBaseUrl?.trim();
+  if (ollamaUrl) {
+    return async (prompt: string): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> => {
+      return callProviderForPipeline(prompt, ollamaUrl, opts.ollamaModel?.trim() || 'gemma4e4', { apiKey: opts.apiKey });
+    };
+  }
+
+  if (opts.apiProvider === 'llm') {
+    return async (prompt: string): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> => {
+      return callProviderLLMPipeline(prompt, opts.llmBaseUrl?.trim() || 'https://api.anthropic.com/v1', opts.llmApiKey, opts.llmModel);
+    };
+  }
+
+  if (opts.apiUrl?.trim()) {
+    const trimmedApiUrl = opts.apiUrl.trim();
+    return async (prompt: string): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> => {
+      return callProviderOpenAIPipeline(prompt, trimmedApiUrl, opts.apiKey, opts.apiModel);
+    };
+  }
+
+  return async (): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> => ({ ok: false, error: 'Nessun provider configurato.' });
 }
 
 export async function generateModule(
   userPrompt: string,
   opts: AiClientOptions
 ): Promise<{ ok: true; data: GeneratedModulePayload } | { ok: false; error: string }> {
+  // ── CAMADA 1: Template Matcher (instant delivery) ──
+  const template = matchTemplate(userPrompt);
+  if (template) {
+    return { ok: true, data: template };
+  }
+
+  // Fallback mock se useMock forçado
   if (opts.useMock) {
     const mock = pickMockModule(userPrompt);
-    if (mock) {
-      return { ok: true, data: mock };
-    }
-    const msg =
-      'Modalità mock: nessun modulo predefinito per questa richiesta. Prova “calcolatrice”, “audio” o “qr”.';
+    if (mock) return { ok: true, data: mock };
+    const msg = 'Modalità mock: nessun modulo predefinito.';
     reportGenAppError('aiClient.mock.noMatch', new Error(msg), { promptPreview: userPrompt.slice(0, 200) });
     return { ok: false, error: msg };
   }
 
+  // ── CAMADA 2: Pipeline 2-agentes con RAG enrichment ──
+  const providerCaller = buildProviderCaller(opts);
+  if (providerCaller) {
+    const pipelineResult = await runTwoAgentPipeline(
+      userPrompt,
+      'dark_ocean',
+      providerCaller,
+      opts.language
+    );
+    if (pipelineResult) {
+      return { ok: true, data: pipelineResult };
+    }
+  }
+
+  // ── CAMADA 3: Fallback monolítico (prompt original con retry loop completo) ──
   const ollamaUrl = opts.ollamaBaseUrl?.trim();
   if (ollamaUrl) {
     return generateWithOllama(userPrompt, ollamaUrl, opts.ollamaModel?.trim() || 'gemma4e4', { language: opts.language });
   }
 
-  if (opts.apiProvider === 'claude') {
-    return generateWithClaude(
+  if (opts.apiProvider === 'llm') {
+    return generateWithLLM(
       userPrompt,
-      opts.claudeBaseUrl?.trim() || 'https://api.anthropic.com/v1',
-      opts.claudeApiKey,
-      opts.claudeModel || 'claude-sonnet-4-20250514',
-      'claude',
+      opts.llmBaseUrl?.trim() || 'https://api.anthropic.com/v1',
+      opts.llmApiKey,
+      opts.llmModel || 'claude-sonnet-4-20250514',
+      'llm',
       opts.language
     );
   }
@@ -585,8 +757,7 @@ export async function generateModule(
     }
   }
 
-  const msg =
-    'Imposta URL Ollama (es. http://IP:11434) oppure URL API OpenAI-compatible, oppure usa il mock.';
+  const msg = 'Imposta URL Ollama oppure URL API OpenAI-compatible, oppure usa il mock.';
   reportGenAppError('aiClient.noProvider', new Error(msg), {});
   return { ok: false, error: msg };
 }

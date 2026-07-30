@@ -38,9 +38,9 @@ export default function RootLayout() {
             }}
           />
           <Stack.Screen
-            name="settings/claude"
+            name="settings/llm"
             options={{
-              title: 'Claude API',
+              title: 'LLM Provider',
               headerStyle: { backgroundColor: '#0b1120' },
               headerTintColor: '#e8edf5',
               headerShadowVisible: false,

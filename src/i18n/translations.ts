@@ -46,7 +46,7 @@ export type Strings = {
   sectionProvider: string;
   providerOllamaHint: string;
   providerOpenAiHint: string;
-  providerClaudeHint: string;
+  providerLlmHint: string;
   sectionOllama: string;
   ollamaUrlLabel: string;
   ollamaUrlPlaceholder: string;
@@ -55,11 +55,11 @@ export type Strings = {
   ollamaModelHint: string;
   sectionOpenAi: string;
   openAiUrlLabel: string;
-  sectionClaude: string;
-  claudeUrlLabel: string;
-  claudeUrlHint: string;
-  claudeKeyLabel: string;
-  claudeModelLabel: string;
+  sectionLlm: string;
+  llmUrlLabel: string;
+  llmUrlHint: string;
+  llmKeyLabel: string;
+  llmModelLabel: string;
   sectionInfo: string;
   appVersionLabel: string;
   securityNotice: string;
@@ -153,7 +153,7 @@ const it: Strings = {
   sectionProvider: 'Provider AI',
   providerOllamaHint: 'Server AI locale sul tuo PC',
   providerOpenAiHint: 'Compatibile con API OpenAI-standard',
-  providerClaudeHint: 'Anthropic Messages API',
+  providerLlmHint: 'Anthropic Messages API',
   sectionOllama: 'Configurazione Ollama',
   ollamaUrlLabel: 'URL base',
   ollamaUrlPlaceholder: 'http://localhost:11434',
@@ -161,12 +161,12 @@ const it: Strings = {
   ollamaModelLabel: 'Modello',
   ollamaModelHint: 'Deve corrispondere a un modello in `ollama list`',
   sectionOpenAi: 'Configurazione OpenAI API',
-  openAiUrlLabel: 'URL Chat completions',
-  sectionClaude: 'Configurazione Claude API',
-  claudeUrlLabel: 'Base URL',
-  claudeUrlHint: 'Verrà usato l\'endpoint /messages',
-  claudeKeyLabel: 'API key',
-  claudeModelLabel: 'Modello',
+  openAiUrlLabel: 'URL base',
+  sectionLlm: 'Configurazione LLM API',
+  llmUrlLabel: 'Base URL',
+  llmUrlHint: 'Verrà usato l\'endpoint /messages',
+  llmKeyLabel: 'API key',
+  llmModelLabel: 'Modello',
   sectionInfo: 'Informazioni',
   appVersionLabel: 'Versione app',
   securityNotice: 'Il codice dei moduli è validato e gira in ambiente controllato. Nessun accesso diretto a rete, storage o hardware senza il tuo consenso esplicito.',
@@ -179,7 +179,7 @@ const it: Strings = {
 
   permTitle: 'Permessi richiesti',
   permBody: (perms) => `Questo modulo richiede accesso a: ${perms}.`,
-  permNotice: 'L\'accesso avviene tramite le API controllate di AppFromAI. Nessun permesso diretto al sistema senza il tuo consenso.',
+  permNotice: 'L\'accesso avviene tramite le API controllate di MetaApp. Nessun permesso diretto al sistema senza il tuo consenso.',
   permRequesting: 'Richiesta permessi al sistema…',
   permAllow: 'Consenti e apri',
   permDeny: 'Nega accesso',
@@ -279,7 +279,7 @@ const en: Strings = {
   sectionProvider: 'AI Provider',
   providerOllamaHint: 'Local AI server on your PC',
   providerOpenAiHint: 'Compatible with OpenAI-standard API',
-  providerClaudeHint: 'Anthropic Messages API',
+  providerLlmHint: 'Anthropic Messages API',
   sectionOllama: 'Ollama Configuration',
   ollamaUrlLabel: 'Base URL',
   ollamaUrlPlaceholder: 'http://localhost:11434',
@@ -288,11 +288,11 @@ const en: Strings = {
   ollamaModelHint: 'Must match a model shown in `ollama list`',
   sectionOpenAi: 'OpenAI API Configuration',
   openAiUrlLabel: 'Chat completions URL',
-  sectionClaude: 'Claude API Configuration',
-  claudeUrlLabel: 'Base URL',
-  claudeUrlHint: 'The /messages endpoint will be used',
-  claudeKeyLabel: 'API key',
-  claudeModelLabel: 'Model',
+  sectionLlm: 'LLM API Configuration',
+  llmUrlLabel: 'Base URL',
+  llmUrlHint: 'The /messages endpoint will be used',
+  llmKeyLabel: 'API key',
+  llmModelLabel: 'Model',
   sectionInfo: 'Information',
   appVersionLabel: 'App version',
   securityNotice: 'Module code is validated and runs in a controlled environment. No direct access to network, storage or hardware without your explicit consent.',
@@ -305,7 +305,7 @@ const en: Strings = {
 
   permTitle: 'Permissions required',
   permBody: (perms) => `This module requires access to: ${perms}.`,
-  permNotice: 'Access is handled through the controlled APIs of AppFromAI. No direct system permission without your consent.',
+  permNotice: 'Access is handled through the controlled APIs of MetaApp. No direct system permission without your consent.',
   permRequesting: 'Requesting system permissions…',
   permAllow: 'Allow and open',
   permDeny: 'Deny access',
@@ -405,7 +405,7 @@ const es: Strings = {
   sectionProvider: 'Proveedor IA',
   providerOllamaHint: 'Servidor de IA local en tu PC',
   providerOpenAiHint: 'Compatible con API estándar de OpenAI',
-  providerClaudeHint: 'API Mensajes de Anthropic',
+  providerLlmHint: 'API Mensajes de Anthropic',
   sectionOllama: 'Configuración Ollama',
   ollamaUrlLabel: 'URL base',
   ollamaUrlPlaceholder: 'http://localhost:11434',
@@ -414,11 +414,11 @@ const es: Strings = {
   ollamaModelHint: 'Debe coincidir con un modelo en `ollama list`',
   sectionOpenAi: 'Configuración API OpenAI',
   openAiUrlLabel: 'URL Chat completions',
-  sectionClaude: 'Configuración API Claude',
-  claudeUrlLabel: 'URL base',
-  claudeUrlHint: 'Se usará el endpoint /messages',
-  claudeKeyLabel: 'Clave API',
-  claudeModelLabel: 'Modelo',
+  sectionLlm: 'Configuración API LLM',
+  llmUrlLabel: 'URL base',
+  llmUrlHint: 'Se usará el endpoint /messages',
+  llmKeyLabel: 'Clave API',
+  llmModelLabel: 'Modelo',
   sectionInfo: 'Información',
   appVersionLabel: 'Versión de la app',
   securityNotice: 'El código de los módulos es validado y se ejecuta en entorno controlado. Sin acceso directo a red, almacenamiento o hardware sin tu consentimiento.',
@@ -431,7 +431,7 @@ const es: Strings = {
 
   permTitle: 'Permisos requeridos',
   permBody: (perms) => `Este módulo requiere acceso a: ${perms}.`,
-  permNotice: 'El acceso se gestiona a través de las APIs controladas de AppFromAI. Ningún permiso directo al sistema sin tu consentimiento.',
+  permNotice: 'El acceso se gestiona a través de las APIs controladas de MetaApp. Ningún permiso directo al sistema sin tu consentimiento.',
   permRequesting: 'Solicitando permisos al sistema…',
   permAllow: 'Permitir y abrir',
   permDeny: 'Denegar acceso',
@@ -531,7 +531,7 @@ const fr: Strings = {
   sectionProvider: 'Fournisseur IA',
   providerOllamaHint: 'Serveur IA local sur ton PC',
   providerOpenAiHint: 'Compatible avec l\'API standard OpenAI',
-  providerClaudeHint: 'API Messages d\'Anthropic',
+  providerLlmHint: 'API Messages d\'Anthropic',
   sectionOllama: 'Configuration Ollama',
   ollamaUrlLabel: 'URL de base',
   ollamaUrlPlaceholder: 'http://localhost:11434',
@@ -540,11 +540,11 @@ const fr: Strings = {
   ollamaModelHint: 'Doit correspondre à un modèle dans `ollama list`',
   sectionOpenAi: 'Configuration API OpenAI',
   openAiUrlLabel: 'URL Chat completions',
-  sectionClaude: 'Configuration API Claude',
-  claudeUrlLabel: 'URL de base',
-  claudeUrlHint: 'L\'endpoint /messages sera utilisé',
-  claudeKeyLabel: 'Clé API',
-  claudeModelLabel: 'Modèle',
+  sectionLlm: 'Configuration API LLM',
+  llmUrlLabel: 'URL de base',
+  llmUrlHint: 'L\'endpoint /messages sera utilisé',
+  llmKeyLabel: 'Clé API',
+  llmModelLabel: 'Modèle',
   sectionInfo: 'Informations',
   appVersionLabel: 'Version de l\'app',
   securityNotice: 'Le code des modules est validé et s\'exécute dans un environnement contrôlé. Aucun accès direct au réseau, stockage ou matériel sans ton consentement explicite.',
@@ -557,7 +557,7 @@ const fr: Strings = {
 
   permTitle: 'Permissions requises',
   permBody: (perms) => `Ce module nécessite l'accès à : ${perms}.`,
-  permNotice: 'L\'accès se fait via les API contrôlées d\'AppFromAI. Aucune permission système directe sans ton consentement.',
+  permNotice: 'L\'accès se fait via les API contrôlées de MetaApp. Aucune permission système directe sans ton consentement.',
   permRequesting: 'Demande des permissions système…',
   permAllow: 'Autoriser et ouvrir',
   permDeny: 'Refuser l\'accès',
@@ -657,7 +657,7 @@ const de: Strings = {
   sectionProvider: 'KI-Anbieter',
   providerOllamaHint: 'Lokaler KI-Server auf deinem PC',
   providerOpenAiHint: 'Kompatibel mit OpenAI-Standard-API',
-  providerClaudeHint: 'Anthropic Messages API',
+  providerLlmHint: 'Anthropic Messages API',
   sectionOllama: 'Ollama-Konfiguration',
   ollamaUrlLabel: 'Basis-URL',
   ollamaUrlPlaceholder: 'http://localhost:11434',
@@ -666,11 +666,11 @@ const de: Strings = {
   ollamaModelHint: 'Muss einem Modell in `ollama list` entsprechen',
   sectionOpenAi: 'OpenAI-API-Konfiguration',
   openAiUrlLabel: 'Chat-Completions-URL',
-  sectionClaude: 'Claude-API-Konfiguration',
-  claudeUrlLabel: 'Basis-URL',
-  claudeUrlHint: 'Der /messages-Endpunkt wird verwendet',
-  claudeKeyLabel: 'API-Schlüssel',
-  claudeModelLabel: 'Modell',
+  sectionLlm: 'LLM-API-Konfiguration',
+  llmUrlLabel: 'Basis-URL',
+  llmUrlHint: 'Der /messages-Endpunkt wird verwendet',
+  llmKeyLabel: 'API-Schlüssel',
+  llmModelLabel: 'Modell',
   sectionInfo: 'Informationen',
   appVersionLabel: 'App-Version',
   securityNotice: 'Der Modulcode wird validiert und in einer kontrollierten Umgebung ausgeführt. Kein direkter Zugriff auf Netzwerk, Speicher oder Hardware ohne deine ausdrückliche Zustimmung.',
@@ -683,7 +683,7 @@ const de: Strings = {
 
   permTitle: 'Berechtigungen erforderlich',
   permBody: (perms) => `Dieses Modul benötigt Zugriff auf: ${perms}.`,
-  permNotice: 'Der Zugriff erfolgt über die kontrollierten APIs von AppFromAI. Keine direkte Systemberechtigung ohne deine Zustimmung.',
+  permNotice: 'Der Zugriff erfolgt über die kontrollierten APIs von MetaApp. Keine direkte Systemberechtigung ohne deine Zustimmung.',
   permRequesting: 'Systemberechtigungen werden angefordert…',
   permAllow: 'Erlauben und öffnen',
   permDeny: 'Zugriff verweigern',

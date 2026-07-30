@@ -12,6 +12,7 @@ export const MOTHER_ALLOWED_PERMISSIONS = [
   'storage',
   'network',
   'notifications',
+  'vision',
 ] as const;
 
 export type MotherPermission = (typeof MOTHER_ALLOWED_PERMISSIONS)[number];
