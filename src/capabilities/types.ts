@@ -110,6 +110,18 @@ export type MotherApi = {
       initialState?: Record<string, unknown>
     ) => Promise<unknown>;
   };
+  /** Visione artificiale (MediaPipe): rilevamento volti, mani, oggetti. */
+  vision: {
+    detectFaces: (imageBase64: string) => Promise<
+      Array<{ x: number; y: number; w: number; h: number; label: string; confidence: number }>
+    >;
+    detectHands: (imageBase64: string) => Promise<
+      Array<{ landmarks: Array<{ x: number; y: number; z: number }> }>
+    >;
+    detectObjects: (imageBase64: string) => Promise<
+      Array<{ label: string; confidence: number; x: number; y: number; w: number; h: number }>
+    >;
+  };
 };
 
 export type ModuleAction = (

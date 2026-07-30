@@ -17,6 +17,13 @@ export type AppSettings = {
   language: string;
 };
 
+type LegacySettings = Omit<AppSettings, 'provider'> & {
+  provider?: 'ollama' | 'openai' | 'llm' | 'claude';
+  claudeBaseUrl?: string;
+  claudeApiKey?: string;
+  claudeModel?: string;
+};
+
 export function defaultSettings(): AppSettings {
   return {
     provider: 'ollama',
@@ -36,19 +43,28 @@ export async function loadSettings(): Promise<AppSettings> {
   try {
     const raw = await AsyncStorage.getItem(KEY);
     if (raw) {
-      const loaded = { ...defaultSettings(), ...(JSON.parse(raw) as Partial<AppSettings>) };
+      const legacy = JSON.parse(raw) as LegacySettings;
       // Migrate legacy claude provider to generic llm provider
-      if (loaded.provider === 'claude') loaded.provider = 'llm';
-      if (!['ollama', 'openai', 'llm'].includes(loaded.provider)) {
-        loaded.provider = 'ollama';
-      }
+      let providerStr = legacy.provider ?? 'ollama';
+      if (providerStr === 'claude') providerStr = 'llm';
+      if (!['ollama', 'openai', 'llm'].includes(providerStr)) providerStr = 'ollama';
+      const provider = providerStr as AppSettings['provider'];
       // Migrate legacy claude fields to llm fields
-      if (loaded.claudeBaseUrl && !loaded.llmBaseUrl) {
-        loaded.llmBaseUrl = loaded.claudeBaseUrl;
-        loaded.llmApiKey = loaded.claudeApiKey || '';
-        loaded.llmModel = loaded.claudeModel || 'claude-sonnet-4-20250514';
-      }
-      return loaded;
+      const llmBaseUrl = legacy.llmBaseUrl || legacy.claudeBaseUrl || defaultSettings().llmBaseUrl;
+      const llmApiKey = legacy.llmApiKey || legacy.claudeApiKey || '';
+      const llmModel = legacy.llmModel || legacy.claudeModel || defaultSettings().llmModel;
+      return {
+        provider,
+        ollamaUrl: legacy.ollamaUrl ?? defaultSettings().ollamaUrl,
+        ollamaModel: legacy.ollamaModel ?? defaultSettings().ollamaModel,
+        openaiUrl: legacy.openaiUrl ?? '',
+        openaiKey: legacy.openaiKey ?? '',
+        openaiModel: legacy.openaiModel ?? defaultSettings().openaiModel,
+        llmBaseUrl,
+        llmApiKey,
+        llmModel,
+        language: legacy.language ?? '',
+      };
     }
   } catch {
     // ignore read errors

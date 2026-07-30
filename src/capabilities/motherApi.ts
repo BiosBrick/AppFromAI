@@ -18,6 +18,7 @@ import { createHapticsCapability } from './haptics';
 import { createShareCapability } from './share';
 import { createTtsCapability } from './tts';
 import { createModulesCapability } from './modulesCapability';
+import { MediaPipeService } from './mediapipeService';
 
 type GrantSet = Set<MotherPermission>;
 
@@ -230,6 +231,20 @@ export function createMotherApi(opts: MotherApiOptions): MotherApi {
       list: () => modulesImpl.list(),
       run: (id, action, input, initialState) =>
         modulesImpl.run(id, action, input, initialState),
+    },
+    vision: {
+      detectFaces: async (imageBase64: string) => {
+        if (!can('vision')) deny('vision');
+        return MediaPipeService.detectFaces(imageBase64);
+      },
+      detectHands: async (imageBase64: string) => {
+        if (!can('vision')) deny('vision');
+        return MediaPipeService.detectHands(imageBase64);
+      },
+      detectObjects: async (imageBase64: string) => {
+        if (!can('vision')) deny('vision');
+        return MediaPipeService.detectObjects(imageBase64);
+      },
     },
   };
 }

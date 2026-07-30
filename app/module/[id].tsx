@@ -146,12 +146,12 @@ export default function ModuleScreen() {
         language: settings.language || undefined,
         ...(settings.provider === 'ollama'
           ? { ollamaBaseUrl: settings.ollamaUrl || undefined, ollamaModel: settings.ollamaModel || undefined }
-          : settings.provider === 'claude'
+          : settings.provider === 'llm'
           ? {
-              apiProvider: 'claude',
-              claudeBaseUrl: settings.claudeBaseUrl || undefined,
-              claudeApiKey: settings.claudeApiKey || undefined,
-              claudeModel: settings.claudeModel || 'claude-sonnet-4-20250514',
+              apiProvider: 'llm',
+              llmBaseUrl: settings.llmBaseUrl || undefined,
+              llmApiKey: settings.llmApiKey || undefined,
+              llmModel: settings.llmModel || undefined,
             }
           : {
               apiUrl: settings.openaiUrl || undefined,
