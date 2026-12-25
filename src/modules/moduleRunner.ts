@@ -3,6 +3,18 @@ import { reportGenAppError } from '../debug/genAppDebug';
 import { scanGeneratedCode } from '../security/codeScanner';
 
 const DEFAULT_TIMEOUT_MS = 8_000;
+/** Limite assoluto: vale anche mentre una capability nativa (fotocamera, QR, GPS…) attende l'utente. */
+const MAX_ACTION_MS = 5 * 60_000;
+
+/**
+ * Globali dell'host oscurate nello scope del modulo: rete, processo e valutazione dinamica
+ * passano solo da `api`, così i permessi non sono aggirabili chiamando direttamente fetch().
+ */
+const SHADOWED_GLOBALS = [
+  'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'globalThis', 'global', 'window', 'self',
+  'process', 'require', 'Function', 'navigator', 'document', 'nativeModuleProxy', '__turboModuleProxy',
+  'nativeFabricUIManager', '__fbBatchedBridge', 'expo', 'HermesInternal',
+];
 
 /** Pulisce il sorgente del modulo prima di compilarlo. */
 export function sanitizeModuleCodeSource(code: string): string {
@@ -207,6 +219,7 @@ export function finalizeModuleCodeForVm(code: string): string {
  * Usa il conteggio reale delle graffe per aggiungere esattamente le chiusure mancanti.
  */
 function buildModuleCodeCandidates(raw: string): string[] {
+  const original = unwrapJsonEncodedCodeString(raw.replace(/^\uFEFF/, '')).trim();
   const c = finalizeModuleCodeForVm(raw);
   const add = (arr: string[], s: string) => {
     const t = s.trim();
@@ -220,7 +233,10 @@ function buildModuleCodeCandidates(raw: string): string[] {
     ? [`module.exports = ${c}`, `module.exports = ${c};`, c]
     : [c];
 
+  // Prima il sorgente intatto: le riparazioni testuali possono alterare stringhe valide
+  // (apostrofi tipografici, "save as pdf"…), quindi servono solo se l'originale non compila.
   const out: string[] = [];
+  add(out, original);
   for (const b of bases) {
     add(out, b);
     if (!b.trim().endsWith(';')) add(out, `${b};`);
@@ -266,8 +282,7 @@ function assertSerializable(value: unknown): void {
   }
 }
 
-export function compileModuleActions(code: string): CompiledActions {
-  const codeClean = finalizeModuleCodeForVm(code);
+export function compileModuleActions(codeClean: string): CompiledActions {
   const scan = scanGeneratedCode(codeClean);
   if (!scan.ok) {
     throw new Error(scan.reason);
@@ -277,7 +292,13 @@ export function compileModuleActions(code: string): CompiledActions {
   module.exports = {};
   let factory: (m: { exports?: unknown }, e: unknown) => void;
   try {
-    factory = new Function('module', 'exports', codeClean) as (m: { exports?: unknown }, e: unknown) => void;
+    const compiled = new Function(
+      'module',
+      'exports',
+      ...SHADOWED_GLOBALS,
+      `return (function(module, exports){\n${codeClean}\n})(module, exports);`
+    );
+    factory = (m, e) => compiled(m, e);
   } catch (e) {
     const err = e as Error;
     const msg = err.message || String(e);
@@ -316,7 +337,7 @@ export function compileModuleActions(code: string): CompiledActions {
 }
 
 export type CompileModuleResult =
-  | { ok: true; actions: CompiledActions }
+  | { ok: true; actions: CompiledActions; source: string }
   | { ok: false; error: string };
 
 function formatRuntimeActionError(e: unknown): Error {
@@ -338,7 +359,7 @@ export function tryCompileModuleActions(code: string): CompileModuleResult {
   const errors: string[] = [];
   for (const candidate of candidates) {
     try {
-      return { ok: true, actions: compileModuleActions(candidate) };
+      return { ok: true, actions: compileModuleActions(candidate), source: candidate };
     } catch (e) {
       errors.push((e as Error).message);
     }
@@ -361,13 +382,47 @@ export function tryCompileModuleActions(code: string): CompileModuleResult {
   return { ok: false, error: base + hint };
 }
 
+/**
+ * Avvolge l'API contando le chiamate native in corso: il tempo che l'utente passa
+ * davanti alla fotocamera o a un dialogo di sistema non deve far scadere l'action.
+ */
+function trackPendingCalls(api: MotherApi, onChange: (delta: 1 | -1) => void): MotherApi {
+  const wrapFn = (fn: (...args: unknown[]) => unknown) => (...args: unknown[]) => {
+    const result = fn(...args);
+    if (result && typeof (result as Promise<unknown>).then === 'function') {
+      onChange(1);
+      return (result as Promise<unknown>).then(
+        (v) => { onChange(-1); return v; },
+        (e) => { onChange(-1); throw e; }
+      );
+    }
+    return result;
+  };
+  const wrapNamespace = (ns: Record<string, unknown>) => {
+    const target: Record<string, unknown> =
+      typeof ns === 'function'
+        ? (wrapFn(ns as (...a: unknown[]) => unknown) as unknown as Record<string, unknown>)
+        : {};
+    for (const key of Object.keys(ns)) {
+      const v = ns[key];
+      target[key] = typeof v === 'function' ? wrapFn(v as (...a: unknown[]) => unknown) : v;
+    }
+    return target;
+  };
+  const out: Record<string, unknown> = {};
+  for (const [key, ns] of Object.entries(api)) {
+    out[key] = wrapNamespace(ns as unknown as Record<string, unknown>);
+  }
+  return out as unknown as MotherApi;
+}
+
 export async function runAction(
   actions: CompiledActions,
   name: string,
   api: MotherApi,
   input: Record<string, unknown>,
   state: Record<string, unknown>,
-  options?: { timeoutMs?: number }
+  options?: { timeoutMs?: number; silent?: boolean }
 ): Promise<Record<string, unknown>> {
   const fn = actions[name];
   if (!fn) {
@@ -375,9 +430,27 @@ export async function runAction(
   }
 
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  let pending = 0;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let hardTimer: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
+  let onTimeout: (ms: number) => void = () => {};
+
+  const armIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = undefined;
+    if (!settled && pending === 0) idleTimer = setTimeout(() => onTimeout(timeoutMs), timeoutMs);
+  };
+
+  const tracked = trackPendingCalls(api, (delta) => {
+    pending += delta;
+    armIdle();
+  });
+
   const run = async () => {
-    const result = await fn(api, input, state);
-    if (result !== undefined && result !== null && typeof result !== 'object') {
+    // Copia dello stato: un'action che lo muta per errore non deve corrompere quello dell'host.
+    const result = await fn(tracked, input, { ...state });
+    if (result !== undefined && result !== null && (typeof result !== 'object' || Array.isArray(result))) {
       throw new Error('Ogni action deve restituire un oggetto o null/undefined');
     }
     const obj = (result ?? {}) as Record<string, unknown>;
@@ -385,19 +458,24 @@ export async function runAction(
     return obj;
   };
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       run(),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`Timeout azione (${timeoutMs}ms)`)), timeoutMs);
+        onTimeout = (ms) => reject(new Error(`Timeout azione (${ms}ms)`));
+        armIdle();
+        hardTimer = setTimeout(() => onTimeout(MAX_ACTION_MS), MAX_ACTION_MS);
       }),
     ]);
   } catch (e) {
     const formatted = formatRuntimeActionError(e);
-    reportGenAppError('moduleRunner.runAction', formatted, { action: name, originalMessage: (e as Error)?.message });
+    if (!options?.silent) {
+      reportGenAppError('moduleRunner.runAction', formatted, { action: name, originalMessage: (e as Error)?.message });
+    }
     throw formatted;
   } finally {
-    if (timer) clearTimeout(timer);
+    settled = true;
+    if (idleTimer) clearTimeout(idleTimer);
+    if (hardTimer) clearTimeout(hardTimer);
   }
 }

@@ -1,14 +1,7 @@
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Platform } from 'react-native';
 import { useI18n } from '../../src/i18n/useI18n';
-
-const C = {
-  surface: '#1a2236',
-  border: '#2d3f5c',
-  primary: '#6366f1',
-  inactive: '#4d6080',
-};
+import { C } from '../../src/ui/theme';
 
 export default function TabLayout() {
   const { t } = useI18n();
@@ -17,21 +10,11 @@ export default function TabLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarStyle: {
-          backgroundColor: C.surface,
-          borderTopColor: C.border,
-          borderTopWidth: 1,
-          height: Platform.OS === 'ios' ? 82 : 62,
-          paddingBottom: Platform.OS === 'ios' ? 22 : 8,
-          paddingTop: 8,
-        },
+        tabBarStyle: { backgroundColor: C.surface, borderTopColor: C.border },
+        sceneStyle: { backgroundColor: C.bg },
         tabBarActiveTintColor: C.primary,
-        tabBarInactiveTintColor: C.inactive,
-        tabBarLabelStyle: {
-          fontSize: 11,
-          fontWeight: '600',
-          letterSpacing: 0.3,
-        },
+        tabBarInactiveTintColor: C.muted,
+        tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
       }}
     >
       <Tabs.Screen

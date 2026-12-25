@@ -1,101 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { MotherApi } from '../capabilities/types';
 import type { NavigatorScreen, UiNode } from '../types/uiNodes';
 import { reportGenAppError } from '../debug/genAppDebug';
 import { runAction, tryCompileModuleActions, type CompiledActions } from '../modules/moduleRunner';
+import { buildInitialState, collectActions, hasWebGameNode, looksLikeWebGameCode, missingControlValues } from '../modules/uiTree';
 import { renderNode, resolveTheme, type ResolvedTheme } from './components';
 import { useI18n } from '../i18n/useI18n';
 
 type TimerUiNode = Extract<UiNode, { type: 'timer' }>;
-
-function hasWebGameNode(node: UiNode): boolean {
-  if (node.type === 'webGame') return true;
-  if (node.type === 'navigator') return Object.values(node.screens).some((s) => s.components.some(hasWebGameNode));
-  if ('components' in node && Array.isArray(node.components)) return node.components.some(hasWebGameNode);
-  return false;
-}
-
-// Same patterns as looksLikeWebGameCode in moduleValidator — kept in sync as fallback
-// for modules saved before the validator fix was deployed.
-const WEBGAME_CODE_RE =
-  /requestAnimationFrame\s*\(|canvas\.addEventListener\s*\(|document\.getElementById\s*\(|ctx\s*\.\s*(fillRect|drawImage|clearRect|beginPath|arc|stroke)\s*\(/;
-
-function collectButtonActions(node: UiNode): string[] {
-  if (node.type === 'button') return node.action && !node.navigate ? [node.action] : [];
-  if (node.type === 'navigator') {
-    return Object.values(node.screens).flatMap((s) => {
-      const childActions = s.components.flatMap((c) => collectButtonActions(c));
-      return s.onFocus ? [s.onFocus, ...childActions] : childActions;
-    });
-  }
-  if (node.type === 'gamepad') {
-    return node.buttons.map((b) => b.action).filter(Boolean);
-  }
-  if (node.type === 'timer') {
-    return node.tickAction ? [node.tickAction] : [];
-  }
-  if (node.type === 'gameView') {
-    const acts: string[] = [];
-    if (node.tickAction) acts.push(node.tickAction);
-    if (node.onTapAction) acts.push(node.onTapAction);
-    if (node.onCollideAction) acts.push(node.onCollideAction);
-    if (node.onOutOfBoundsAction) acts.push(node.onOutOfBoundsAction);
-    return acts;
-  }
-  if ('components' in node && Array.isArray(node.components)) {
-    return node.components.flatMap(collectButtonActions);
-  }
-  return [];
-}
-
-function collectInitialState(node: UiNode, acc: Record<string, unknown>) {
-  switch (node.type) {
-    case 'navigator':
-      Object.values(node.screens).forEach((s: NavigatorScreen) =>
-        s.components.forEach((c) => collectInitialState(c, acc))
-      );
-      break;
-    case 'screen':
-      node.components.forEach((c: UiNode) => collectInitialState(c, acc));
-      break;
-    case 'text':
-      if (node.bind && node.text != null) acc[node.bind] = node.text;
-      break;
-    case 'input':
-    case 'textarea':
-      if (!(node.bind in acc)) acc[node.bind] = '';
-      break;
-    case 'list':
-      if (!(node.bind in acc)) acc[node.bind] = [];
-      break;
-    case 'image':
-      if (!(node.bind in acc)) acc[node.bind] = '';
-      break;
-    case 'timer':
-      if (node.activeBind && !(node.activeBind in acc)) acc[node.activeBind] = node.autoStart === true;
-      break;
-    case 'card':
-    case 'box':
-      node.components.forEach((c: UiNode) => collectInitialState(c, acc));
-      break;
-    case 'audioRecorder':
-      if (node.statusBind && !(node.statusBind in acc)) acc[node.statusBind] = 'Pronto';
-      break;
-    case 'gameView':
-      if (!(node.bind in acc)) acc[node.bind] = [];
-      break;
-    default:
-      break;
-  }
-}
-
-function buildInitialState(ui: UiNode): Record<string, unknown> {
-  const acc: Record<string, unknown> = {};
-  collectInitialState(ui, acc);
-  return acc;
-}
 
 function collectTimers(node: UiNode): TimerUiNode[] {
   if (node.type === 'timer') return [node];
@@ -124,11 +38,15 @@ type Props = {
   code: string;
   motherApi: MotherApi;
   webGameAllowNetwork?: boolean;
+  /** Titolo già mostrato dall'host. */
+  title?: string;
+  /** Avvisa l'host di un errore, così può proporre la riparazione con l'AI. */
+  onProblem?: (message: string) => void;
 };
 
-export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = false }: Props) {
+export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = false, title, onProblem }: Props) {
   const { t } = useI18n();
-  const isWebGame = useMemo(() => hasWebGameNode(ui) || WEBGAME_CODE_RE.test(code), [ui, code]);
+  const isWebGame = useMemo(() => hasWebGameNode(ui) || looksLikeWebGameCode(code), [ui, code]);
 
   // WebGame modules: code runs inside WebView, skip sandbox compilation
   const compiled = useMemo(
@@ -139,7 +57,7 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
   const compileError = useMemo(() => {
     if (isWebGame) return null; // WebGame: no sandbox, no action check
     if (!compiled.ok) return compiled.error;
-    const uiActions = [...new Set(collectButtonActions(ui))];
+    const uiActions = collectActions(ui);
     const missing = uiActions.filter((a) => !(a in compiled.actions));
     if (missing.length > 0) {
       return `Azioni nell'UI non trovate nel codice: ${missing.join(', ')}. Elimina il modulo e rigeneralo.`;
@@ -150,9 +68,22 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
   const actions: CompiledActions | null = compiled.ok ? compiled.actions : null;
   const [state, setState] = useState<Record<string, unknown>>(() => buildInitialState(ui));
   const stateRef = useRef(state);
-  stateRef.current = state;
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const fail = useCallback(
+    (scope: string, e: unknown, details: Record<string, unknown>) => {
+      const message = e instanceof Error ? e.message : String(e);
+      setError(message);
+      onProblem?.(`${details.action ? `Action "${String(details.action)}": ` : ''}${message}`);
+      reportGenAppError(scope, e, details);
+    },
+    [onProblem]
+  );
+
+  useEffect(() => {
+    if (compileError) onProblem?.(compileError);
+  }, [compileError, onProblem]);
 
   // ── Navigator state ──
   const isNavigator = ui.type === 'navigator';
@@ -170,6 +101,16 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
     }
   }, []);
 
+  // Il tasto Indietro di Android torna alla schermata precedente dell'app, prima di chiuderla.
+  useEffect(() => {
+    if (!canGoBack) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onNavigate('__back');
+      return true;
+    });
+    return () => sub.remove();
+  }, [canGoBack, onNavigate]);
+
   const patchState = useCallback(
     (patch: Record<string, unknown>) => {
       const { __navigate, ...rest } = patch as Record<string, unknown> & { __navigate?: unknown };
@@ -177,11 +118,9 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
         onNavigate(__navigate);
       }
       if (Object.keys(rest).length > 0) {
-        setState((s) => {
-          const next = { ...s, ...rest };
-          stateRef.current = next;
-          return next;
-        });
+        // Il ref si aggiorna subito: un'action lanciata nello stesso istante legge già il nuovo valore.
+        stateRef.current = { ...stateRef.current, ...rest };
+        setState(stateRef.current);
       }
     },
     [onNavigate]
@@ -191,32 +130,37 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
     async (actionName: string, input: Record<string, unknown> = {}) => {
       if (!actions) return;
       setError(null);
-      setBusyAction(actionName);
+      // Le action rapide non devono far lampeggiare l'indicatore di attesa.
+      const spinner = setTimeout(() => setBusyAction(actionName), 200);
       try {
         const delta = await runAction(actions, actionName, motherApi, input, stateRef.current);
         if (delta && typeof delta === 'object') patchState(delta as Record<string, unknown>);
       } catch (e) {
-        setError('Azione non riuscita, riprova.');
-        reportGenAppError('DynamicRenderer.action', e, { action: actionName });
+        fail('DynamicRenderer.action', e, { action: actionName });
       } finally {
+        clearTimeout(spinner);
         setBusyAction(null);
       }
     },
-    [actions, motherApi, patchState]
+    [actions, fail, motherApi, patchState]
   );
 
   // ── onFocus: chiama automaticamente l'action della schermata ogni volta che diventa attiva ──
   // Si scatena sia al mount iniziale sia ad ogni navigazione verso questa schermata.
   useEffect(() => {
-    if (!isNavigator || ui.type !== 'navigator') return;
     if (!actions) return;
-    const screen = ui.screens[currentScreenKey];
-    if (!screen?.onFocus) return;
-    const actionName = screen.onFocus;
-    if (!(actionName in actions)) return;
+    const actionName =
+      ui.type === 'navigator' ? ui.screens[currentScreenKey]?.onFocus : ui.type === 'screen' ? ui.onFocus : undefined;
+    const screen = ui.type === 'navigator' ? ui.screens[currentScreenKey] : ui;
+    const fillControls = () => {
+      if (screen) patchState(missingControlValues(screen, stateRef.current));
+    };
+    if (!actionName || !(actionName in actions)) {
+      fillControls();
+      return;
+    }
 
     let cancelled = false;
-    setBusyAction(actionName);
     runAction(actions, actionName, motherApi, {}, stateRef.current)
       .then((delta) => {
         if (cancelled) return;
@@ -224,11 +168,10 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
       })
       .catch((e) => {
         if (cancelled) return;
-        setError('Errore durante il caricamento della schermata.');
-        reportGenAppError('DynamicRenderer.onFocus', e, { action: actionName, screen: currentScreenKey });
+        fail('DynamicRenderer.onFocus', e, { action: actionName, screen: currentScreenKey });
       })
       .finally(() => {
-        if (!cancelled) setBusyAction(null);
+        if (!cancelled) fillControls();
       });
 
     return () => { cancelled = true; };
@@ -249,6 +192,7 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
     theme = resolveTheme();
   }
 
+  const nodeTitle = ui.type === 'screen' ? ui.title : undefined;
   const ctx = {
     state,
     setState: patchState,
@@ -259,6 +203,9 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
     hasError: Boolean(error),
     webgameCode: isWebGame ? code : undefined,
     webGameAllowNetwork,
+    // Con una sola schermata il titolo è già nell'intestazione, anche dopo una rinomina.
+    hostTitle: isNavigator ? title : nodeTitle,
+    onGameError: (message: string) => fail('DynamicRenderer.webGame', new Error(message), {}),
   };
 
   // ── Which node to render ──
@@ -299,6 +246,7 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
       let cancelled = false;
       let busy = false;
 
+      let id: ReturnType<typeof setInterval> | undefined;
       const tick = () => {
         if (cancelled || busy) return;
         busy = true;
@@ -316,8 +264,8 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
           })
           .catch((e) => {
             if (cancelled) return;
-            setError('Timer non riuscito, rigenera il modulo.');
-            reportGenAppError('DynamicRenderer.timer', e, { action: timer.tickAction, timerId });
+            clearInterval(id);
+            fail('DynamicRenderer.timer', e, { action: timer.tickAction, timerId });
           })
           .finally(() => {
             busy = false;
@@ -325,7 +273,7 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
       };
 
       if (timer.runImmediately) tick();
-      const id = setInterval(tick, intervalMs);
+      id = setInterval(tick, intervalMs);
       stops.push(() => {
         cancelled = true;
         clearInterval(id);
@@ -364,17 +312,17 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
         </Pressable>
       )}
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView
+        contentContainerStyle={isWebGame ? undefined : styles.scroll}
+        scrollEnabled={!isWebGame}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+      >
         {isWebGame && !hasWebGameNode(ui)
           ? renderNode({ type: 'webGame' as const, id: 'game', width: 360, height: 600 }, ctx, 'root')
           : nodeToRender
           ? renderNode(nodeToRender, ctx, isNavigator ? currentScreenKey : 'root')
           : null}
-        {error ? (
-          <View style={styles.errBox}>
-            <Text style={styles.errText}>{error}</Text>
-          </View>
-        ) : null}
       </ScrollView>
     </View>
   );
@@ -382,7 +330,7 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  scroll: { paddingBottom: 32 },
+  scroll: { padding: 16, paddingBottom: 40 },
   backBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -390,7 +338,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#2d3f5c',
+    borderBottomColor: 'transparent',
   },
   backText: { fontSize: 15, fontWeight: '600' },
   errBox: {

@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "scheme": "appfromai",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
     "newArchEnabled": true,
     "splash": {
       "image": "./assets/splash-icon.png",
@@ -32,7 +32,6 @@
       "bundleIdentifier": "com.afi.appfromai"
     },
     "android": {
-      "usesCleartextTraffic": true,
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#0f1f4a"
@@ -91,7 +90,8 @@
           "photosPermission": "Allow AppFromAI to use photos selected by enabled modules.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "./plugins/withCleartextTraffic"
     ],
     "extra": {
       "router": {}

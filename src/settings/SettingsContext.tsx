@@ -3,6 +3,8 @@ import { AppSettings, defaultSettings, loadSettings, persistSettings } from './s
 
 type SettingsCtx = {
   settings: AppSettings;
+  /** False finché le impostazioni salvate non sono state lette. */
+  ready: boolean;
   updateSettings: (patch: Partial<AppSettings>) => void;
 };
 
@@ -10,9 +12,13 @@ const Ctx = createContext<SettingsCtx | null>(null);
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(defaultSettings());
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    void loadSettings().then(setSettings);
+    void loadSettings().then((s) => {
+      setSettings(s);
+      setReady(true);
+    });
   }, []);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
@@ -23,7 +29,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  return <Ctx.Provider value={{ settings, updateSettings }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ settings, ready, updateSettings }}>{children}</Ctx.Provider>;
 }
 
 export function useSettings(): SettingsCtx {

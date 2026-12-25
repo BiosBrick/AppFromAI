@@ -8,30 +8,20 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSettings } from '../../src/settings/SettingsContext';
 import { useI18n } from '../../src/i18n/useI18n';
 import { LANGUAGES, type Language } from '../../src/i18n/translations';
-import { useDeviceLayout } from '../../src/utils/deviceLayout';
+import { isProviderReady } from '../../src/ai/providers';
+import { C as theme } from '../../src/ui/theme';
 
-const C = {
-  bg: '#0b1120',
-  surface: '#1a2236',
-  border: '#2d3f5c',
-  primary: '#6366f1',
-  text: '#e8edf5',
-  muted: '#7a92b3',
-  faint: '#3d5070',
-  success: '#34d399',
-  overlay: 'rgba(0,0,0,0.7)',
-};
+const C = { ...theme, overlay: 'rgba(3,5,10,0.68)' };
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <View style={s.section}>
-      <Text style={s.sectionTitle}>{title.toUpperCase()}</Text>
+      <Text style={s.sectionTitle}>{title}</Text>
       <View style={s.sectionBox}>{children}</View>
     </View>
   );
@@ -68,7 +58,7 @@ function NavRow({
 
 export default function SettingsScreen() {
   const { settings, updateSettings } = useSettings();
-  const { t } = useI18n();
+  const { t, x } = useI18n();
   const router = useRouter();
   const [langModal, setLangModal] = useState(false);
 
@@ -76,20 +66,16 @@ export default function SettingsScreen() {
   const currentLangObj = LANGUAGES.find((l) => l.code === currentLang);
   const langLabel = currentLangObj
     ? `${currentLangObj.flag}  ${currentLangObj.label}`
-    : '🌐  Auto';
+    : `🌐  ${t.langAuto}`;
 
-  const providerHint = (p: 'ollama' | 'openai' | 'claude') => {
-    if (p === 'ollama') return settings.ollamaUrl || 'Non configurato';
-    if (p === 'openai') return settings.openaiUrl || 'Non configurato';
-    return settings.claudeModel || 'Non configurato';
-  };
+  const providerHint = (p: 'ollama' | 'openai' | 'claude') =>
+    isProviderReady({ ...settings, provider: p })
+      ? { ollama: settings.ollamaModel, openai: settings.openaiModel, claude: settings.claudeModel }[p]
+      : x.notSet;
 
   return (
     <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
-      <StatusBar style="light" />
-
       <View style={s.header}>
-        <Ionicons name="settings" size={20} color={C.primary} />
         <Text style={s.h1}>{t.settingsTitle}</Text>
       </View>
 
@@ -115,7 +101,7 @@ export default function SettingsScreen() {
             onPress={() => router.push('/settings/ollama')}
           />
           <NavRow
-            label="OpenAI / Compatible"
+            label="OpenAI"
             hint={providerHint('openai')}
             active={settings.provider === 'openai'}
             onPress={() => router.push('/settings/openai')}
@@ -161,7 +147,7 @@ export default function SettingsScreen() {
               style={[s.langRow, currentLang === '' && s.langRowActive]}
               onPress={() => { updateSettings({ language: '' }); setLangModal(false); }}
             >
-              <Text style={s.langRowText}>🌐  Auto</Text>
+              <Text style={s.langRowText}>🌐  {t.langAuto}</Text>
               {currentLang === '' && <Ionicons name="checkmark" size={18} color={C.primary} />}
             </Pressable>
 
@@ -192,20 +178,17 @@ const s = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 8,
     paddingBottom: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: C.border,
   },
-  h1: { fontSize: 26, fontWeight: '800', color: C.text, letterSpacing: -0.5 },
+  h1: { fontSize: 30, fontWeight: '800', color: C.text },
 
   scroll: { padding: 16, gap: 20, paddingBottom: 32 },
   scrollTablet: { maxWidth: 560, width: '100%', alignSelf: 'center' },
 
   section: { gap: 7 },
   sectionTitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: C.faint,
-    letterSpacing: 1.2,
+    fontSize: 15,
+    fontWeight: '600',
+    color: C.muted,
     paddingHorizontal: 4,
   },
   sectionBox: {
@@ -229,8 +212,8 @@ const s = StyleSheet.create({
     borderBottomColor: C.border,
   },
   rowLabels: { flex: 1, gap: 2 },
-  rowLabel: { color: C.text, fontSize: 15, fontWeight: '500' },
-  rowHint: { color: C.muted, fontSize: 12, lineHeight: 17 },
+  rowLabel: { color: C.text, fontSize: 16, fontWeight: '500' },
+  rowHint: { color: C.muted, fontSize: 14, lineHeight: 19 },
   rowRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   activeDot: {
     width: 8,
@@ -250,7 +233,7 @@ const s = StyleSheet.create({
     borderColor: C.border,
     alignItems: 'flex-start',
   },
-  noticeText: { flex: 1, color: C.faint, fontSize: 12, lineHeight: 18 },
+  noticeText: { flex: 1, color: C.muted, fontSize: 14, lineHeight: 20 },
 
   /* Modal */
   modalOverlay: {
@@ -269,11 +252,9 @@ const s = StyleSheet.create({
     gap: 4,
   },
   modalTitle: {
-    fontSize: 13,
+    fontSize: 20,
     fontWeight: '700',
-    color: C.faint,
-    letterSpacing: 1.1,
-    textTransform: 'uppercase',
+    color: C.text,
     marginBottom: 8,
   },
   langRow: {

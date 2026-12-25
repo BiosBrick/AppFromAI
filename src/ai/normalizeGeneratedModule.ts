@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import { finalizeModuleCodeForVm } from '../modules/moduleRunner';
-import { MOTHER_ALLOWED_PERMISSIONS } from '../types/generatedModule';
+import { MOTHER_ALLOWED_PERMISSIONS, type MotherPermission } from '../types/generatedModule';
 
 function slugManifestId(raw: string): string {
   let s = raw
@@ -31,6 +30,24 @@ function filterPermissions(p: unknown): string[] {
   return p.filter((x): x is string => typeof x === 'string' && allowed.has(x));
 }
 
+const PERMISSION_USAGE: [MotherPermission, RegExp][] = [
+  ['camera', /\bapi\s*\.\s*camera\b/],
+  ['audioRecorder', /\bapi\s*\.\s*audio(Recorder|Player)\b/],
+  ['qrScanner', /\bapi\s*\.\s*qrScanner\b/],
+  ['torch', /\bapi\s*\.\s*torch\b/],
+  ['location', /\bapi\s*\.\s*location\b/],
+  ['sensors', /\bapi\s*\.\s*sensors\b/],
+  ['linking', /\bapi\s*\.\s*linking\b/],
+  ['storage', /\bapi\s*\.\s*(storage|files)\b/],
+  ['network', /\bapi\s*\.\s*network\b/],
+  ['notifications', /\bapi\s*\.\s*notifications\b/],
+];
+
+/** Il modello dimentica spesso un permesso nel manifest: lo si ricava dal codice, e l'utente lo approva comunque. */
+function inferPermissions(code: string): MotherPermission[] {
+  return PERMISSION_USAGE.filter(([, re]) => re.test(code)).map(([p]) => p);
+}
+
 function normalizeKeyboardType(
   v: unknown
 ): 'default' | 'numeric' | 'decimal-pad' | undefined {
@@ -42,10 +59,10 @@ function normalizeKeyboardType(
   return undefined;
 }
 
-function normalizeVariant(v: unknown): 'primary' | 'secondary' | 'danger' | undefined {
+function normalizeVariant(v: unknown): 'primary' | 'secondary' | 'danger' | 'ghost' | undefined {
   if (typeof v !== 'string') return undefined;
   const s = v.toLowerCase();
-  if (s === 'primary' || s === 'secondary' || s === 'danger') return s;
+  if (s === 'primary' || s === 'secondary' || s === 'danger' || s === 'ghost') return s;
   return undefined;
 }
 
@@ -61,7 +78,15 @@ function canonComponentType(t: string): string {
   if (x === 'img' || x === 'photo' || x === 'picture') return 'image';
   if (x === 'ul' || x === 'ol' || x === 'recycler' || x === 'flatlist') return 'list';
   if (x === 'panel' || x === 'section') return 'card';
-  if (x === 'spacer' || x === 'divider') return 'spacer';
+  if (x === 'spacer') return 'spacer';
+  if (x === 'separator' || x === 'hr') return 'divider';
+  if (x === 'webgame' || x === 'web-game') return 'webGame';
+  if (x === 'toggle' || x === 'checkbox') return 'switch';
+  if (x === 'range') return 'slider';
+  if (x === 'picker' || x === 'dropdown' || x === 'segmented' || x === 'segmentedcontrol' || x === 'radio' || x === 'chips') return 'select';
+  if (x === 'progressbar' || x === 'progress-bar' || x === 'progressring' || x === 'gauge') return 'progress';
+  if (x === 'graph' || x === 'barchart' || x === 'linechart' || x === 'piechart') return 'chart';
+  if (x === 'metric' || x === 'kpi') return 'stat';
   if (x === 'hstack' || x === 'horizontal' || x === 'rowcontainer') return 'hstack';
   if (x === 'vstack' || x === 'vertical' || x === 'columncontainer') return 'vstack';
   if (x === 'row' || x === 'flexrow' || x === 'hrow') return 'hstack';
@@ -84,9 +109,63 @@ function normalizeComponentsList(items: unknown, path: string): unknown[] {
   return out;
 }
 
+const NUMERIC_KEYS = ['min', 'max', 'step', 'size', 'height', 'width', 'gap', 'padding'];
+
+/** Converte "12" in 12 e scarta i valori opzionali di tipo sbagliato, invece di bocciare tutta l'app. */
+function cleanLooseProps(n: Record<string, unknown>) {
+  for (const k of Object.keys(n)) if (n[k] === null) delete n[k];
+  for (const k of NUMERIC_KEYS) {
+    if (n[k] == null || typeof n[k] === 'number') continue;
+    const v = parseFloat(String(n[k]));
+    if (Number.isFinite(v)) n[k] = v;
+    else delete n[k];
+  }
+  for (const k of ['style', 'layout']) {
+    if (n[k] == null) continue;
+    if (typeof n[k] !== 'object' || Array.isArray(n[k])) { delete n[k]; continue; }
+    const o = { ...(n[k] as Record<string, unknown>) };
+    for (const key of Object.keys(o)) {
+      const v = o[key];
+      if (v === null) delete o[key];
+      else if (key === 'fontWeight') {
+        const w = String(v);
+        if (/^([4-9]00|bold|normal)$/.test(w)) o[key] = w;
+        else delete o[key];
+      } else if (
+        /^(fontSize|borderRadius|padding|borderWidth|opacity|flex|flexGrow|flexShrink|minWidth|margin\w+)$/.test(key) &&
+        typeof v !== 'number'
+      ) {
+        const num = parseFloat(String(v));
+        if (Number.isFinite(num)) o[key] = num;
+        else delete o[key];
+      }
+    }
+    if (o.textAlign != null && !['left', 'center', 'right'].includes(String(o.textAlign))) delete o.textAlign;
+    n[k] = o;
+  }
+  if (n.visibleWhen != null && typeof n.visibleWhen !== 'string') delete n.visibleWhen;
+}
+
+function idFrom(n: Record<string, unknown>, fallback: string): string {
+  return typeof n.id === 'string' && n.id ? n.id : String(n.bind ?? fallback);
+}
+
+function normalizeOptions(raw: unknown): { label: string; value: string }[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((o) => o != null)
+    .map((o) => {
+      if (typeof o !== 'object') return { label: String(o), value: String(o) };
+      const r = o as Record<string, unknown>;
+      const value = r.value ?? r.id ?? r.label ?? '';
+      return { label: String(r.label ?? r.text ?? value), value: String(value) };
+    });
+}
+
 function normalizeUiNode(node: unknown, path: string): unknown {
   if (node == null || typeof node !== 'object' || Array.isArray(node)) return node;
   const n = { ...(node as Record<string, unknown>) };
+  cleanLooseProps(n);
   const rawType = n.type;
   const rawTypeKey = typeof rawType === 'string' ? rawType.trim().toLowerCase() : '';
   let type = typeof rawType === 'string' ? canonComponentType(rawType) : '';
@@ -121,6 +200,7 @@ function normalizeUiNode(node: unknown, path: string): unknown {
             s.components,
             `${path}.screens.${key}.components`
           );
+          if (typeof s.onFocus !== 'string' && typeof s.onLoad === 'string') s.onFocus = s.onLoad;
           // Preserva onFocus solo se è una stringa valida.
           if (typeof s.onFocus !== 'string' || !s.onFocus) delete s.onFocus;
           screens[key] = s;
@@ -139,6 +219,8 @@ function normalizeUiNode(node: unknown, path: string): unknown {
 
   if (type === 'screen') {
     if (typeof n.title !== 'string') n.title = 'Modulo';
+    if (typeof n.onFocus !== 'string' && typeof n.onLoad === 'string') n.onFocus = n.onLoad;
+    if (typeof n.onFocus !== 'string' || !n.onFocus) delete n.onFocus;
     n.components = normalizeComponentsList(n.components, `${path}.components`);
     return n;
   }
@@ -193,6 +275,50 @@ function normalizeUiNode(node: unknown, path: string): unknown {
     return n;
   }
 
+  if (type === 'switch' || type === 'slider' || type === 'select') {
+    if (typeof n.bind !== 'string' || !n.bind) n.bind = idFrom({ id: n.id }, 'value');
+    n.id = idFrom(n, type);
+    if (typeof n.label !== 'string') {
+      if (typeof n.text === 'string') n.label = n.text;
+      else delete n.label;
+    }
+    if (typeof n.action !== 'string' || !n.action) {
+      if (typeof n.onChange === 'string' && n.onChange) n.action = n.onChange;
+      else delete n.action;
+    }
+    if (type === 'slider' && !(Number(n.step) > 0)) delete n.step;
+    if (type === 'select') n.options = normalizeOptions(n.options ?? n.items);
+    return n;
+  }
+
+  if (type === 'progress' || type === 'chart' || type === 'stat') {
+    if (typeof n.bind !== 'string' || !n.bind) n.bind = idFrom({ id: n.id }, 'value');
+    if (type === 'stat' && typeof n.label !== 'string') n.label = typeof n.text === 'string' ? n.text : '';
+    if (type === 'progress') {
+      if (/ring|gauge/.test(rawTypeKey) || n.variant === 'circle' || n.variant === 'circular') n.variant = 'ring';
+      if (n.variant !== 'ring' && n.variant !== 'bar') delete n.variant;
+    }
+    if (type === 'chart') {
+      const kind = String(n.kind ?? n.chartType ?? rawTypeKey).toLowerCase();
+      n.kind = /line|area/.test(kind) ? 'line' : /donut|pie|ring/.test(kind) ? 'donut' : 'bar';
+    }
+    return n;
+  }
+
+  if (type === 'icon') {
+    n.name = String(n.name ?? n.icon ?? 'ellipse');
+    return n;
+  }
+
+  if (type === 'divider') return n;
+
+  if (type === 'webGame') {
+    // Dimensioni assurde romperebbero il canvas: fuori scala si torna al formato standard.
+    const okSize = (v: unknown) => typeof v === 'number' && v >= 120 && v <= 1400;
+    if (!okSize(n.width) || !okSize(n.height)) { n.width = 360; n.height = 600; }
+    return n;
+  }
+
   if (type === 'list') {
     if (typeof n.bind !== 'string' || !n.bind) n.bind = 'items';
     return n;
@@ -231,7 +357,11 @@ function normalizeUiNode(node: unknown, path: string): unknown {
       if (typeof n.label === 'string') n.text = n.label;
       else if (typeof n.content === 'string') n.text = n.content;
       else if (typeof n.value === 'string') n.text = n.value;
-      else n.text = '';
+      else n.text = typeof n.bind === 'string' ? undefined : '';
+    }
+    if (type === 'text') {
+      if (/^(title|heading|h1|h2|h3)$/.test(rawTypeKey) && n.variant == null) n.variant = 'title';
+      if (!['display', 'title', 'subtitle', 'body', 'caption'].includes(String(n.variant))) delete n.variant;
     }
     return n;
   }
@@ -336,10 +466,6 @@ export function normalizeGeneratedModuleRaw(raw: unknown): unknown {
     }
   }
 
-  if (typeof code === 'string') {
-    code = finalizeModuleCodeForVm(code);
-  }
-
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
     return { ...root, code };
   }
@@ -354,7 +480,9 @@ export function normalizeGeneratedModuleRaw(raw: unknown): unknown {
   m.runtime = 'javascript';
   if (typeof m.entry !== 'string' || !m.entry) m.entry = 'logic.js';
   if (typeof m.ui !== 'string' || !m.ui) m.ui = 'ui.json';
-  m.permissions = filterPermissions(m.permissions);
+  m.permissions = [...new Set([...filterPermissions(m.permissions), ...inferPermissions(code as string)])];
+  if (typeof m.icon !== 'string') delete m.icon;
+  if (typeof m.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(m.color)) delete m.color;
 
   const uiRoot = normalizeUiRoot(ui);
   const uiNorm = normalizeUiNode(uiRoot, 'ui');

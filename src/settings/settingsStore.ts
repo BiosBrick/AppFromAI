@@ -3,6 +3,11 @@ import { getDefaultOllamaBaseUrl, getDefaultOllamaModel } from '../config';
 
 const KEY = 'afi:settings:v1';
 
+export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-6';
+
+/** Modelli ritirati da Anthropic: chi li aveva salvati riceverebbe solo errori 404. */
+const RETIRED_CLAUDE_MODELS = /^claude-(3|sonnet-4-(0|2025)|opus-4-(0|1|2025))/;
+
 export type AppSettings = {
   provider: 'ollama' | 'openai' | 'claude';
   ollamaUrl: string;
@@ -22,12 +27,12 @@ export function defaultSettings(): AppSettings {
     provider: 'ollama',
     ollamaUrl: getDefaultOllamaBaseUrl(),
     ollamaModel: getDefaultOllamaModel(),
-    openaiUrl: '',
+    openaiUrl: 'https://api.openai.com/v1',
     openaiKey: '',
     openaiModel: 'gpt-4o-mini',
     claudeBaseUrl: 'https://api.anthropic.com/v1',
     claudeApiKey: '',
-    claudeModel: 'claude-sonnet-4-20250514',
+    claudeModel: DEFAULT_CLAUDE_MODEL,
     language: '',
   };
 }
@@ -41,6 +46,8 @@ export async function loadSettings(): Promise<AppSettings> {
       if (!['ollama', 'openai', 'claude'].includes(loaded.provider)) {
         loaded.provider = 'ollama';
       }
+      if (RETIRED_CLAUDE_MODELS.test(loaded.claudeModel)) loaded.claudeModel = DEFAULT_CLAUDE_MODEL;
+      if (!loaded.openaiUrl) loaded.openaiUrl = defaultSettings().openaiUrl;
       return loaded;
     }
   } catch {

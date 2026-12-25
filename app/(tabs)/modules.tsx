@@ -1,436 +1,95 @@
 import { useCallback, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import {
-  Alert,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  Share,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { deleteModule, listModules, renameModule } from '../../src/modules/moduleStore';
-import type { StoredModule } from '../../src/types/generatedModule';
+import { ModuleMenu } from '../../src/components/ModuleMenu';
 import { useI18n } from '../../src/i18n/useI18n';
+import { listModules, upsertFromRawJson } from '../../src/modules/moduleStore';
+import type { StoredModule } from '../../src/types/generatedModule';
+import { AppIcon } from '../../src/ui/AppIcon';
+import { Button } from '../../src/ui/kit';
+import { C } from '../../src/ui/theme';
+import { useDeviceLayout } from '../../src/utils/deviceLayout';
 
-const C = {
-  bg: '#0b1120',
-  surface: '#1a2236',
-  surfaceHigh: '#22304a',
-  border: '#2d3f5c',
-  primary: '#6366f1',
-  text: '#e8edf5',
-  muted: '#7a92b3',
-  faint: '#3d5070',
-  error: '#f87171',
-  errorSurface: '#1a0808',
-  errorBorder: '#7f1d1d',
-};
-
-const PERM_ICON: Record<string, string> = {
-  camera: '📷',
-  audioRecorder: '🎙️',
-  qrScanner: '📷',
-  torch: '🔦',
-  location: '📍',
-  sensors: '🧭',
-  linking: '🔗',
-  storage: '💾',
-  network: '🌐',
-  notifications: '🔔',
-};
-
-export default function ModulesScreen() {
+export default function LibraryScreen() {
   const router = useRouter();
-  const { t } = useI18n();
-  const [modules, setModules] = useState<StoredModule[]>([]);
-  const [refreshing, setRefreshing] = useState(false);
+  const { t, x } = useI18n();
+  const { screenWidth } = useDeviceLayout();
+  const [modules, setModules] = useState<StoredModule[] | null>(null);
+  const [selected, setSelected] = useState<StoredModule | null>(null);
 
-  const load = useCallback(async () => {
-    setModules(await listModules());
-  }, []);
+  const load = useCallback(async () => setModules(await listModules()), []);
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
 
-  useFocusEffect(
-      useCallback(() => {
-        void load();
-      }, [load])
-  );
-
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    await load();
-    setRefreshing(false);
-  }, [load]);
-
-  const onDelete = useCallback(
-      (item: StoredModule) => {
-        Alert.alert(
-            t.deleteModuleTitle,
-            t.deleteConfirmMsg(item.name),
-            [
-              { text: t.cancel, style: 'cancel' },
-              {
-                text: t.deleteConfirm,
-                style: 'destructive',
-                onPress: async () => {
-                  await deleteModule(item.id);
-                  await load();
-                },
-              },
-            ]
-        );
-      },
-      [load, t]
-  );
-
-  const onRename = useCallback(
-      async (item: StoredModule, newName: string) => {
-        await renameModule(item.id, newName);
-        await load();
-      },
-      [load]
-  );
-
-  return (
-      <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
-        <StatusBar style="light" />
-
-        {/* Header */}
-        <View style={s.header}>
-          <View style={s.headerLeft}>
-            <Text style={s.h1}>{t.modulesTitle}</Text>
-            {modules.length > 0 ? (
-                <View style={s.countBadge}>
-                  <Text style={s.countText}>{modules.length}</Text>
-                </View>
-            ) : null}
-          </View>
-        </View>
-
-        <ScrollView
-            contentContainerStyle={modules.length === 0 ? s.scrollEmpty : s.scroll}
-            showsVerticalScrollIndicator={false}
-            refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={C.primary} />
-            }
-        >
-          {modules.length === 0 ? (
-              <View style={s.empty}>
-                <View style={s.emptyIconWrapper}>
-                  <Ionicons name="grid-outline" size={36} color={C.faint} />
-                </View>
-                <Text style={s.emptyTitle}>{t.emptyTitle}</Text>
-                <Text style={s.emptyText}>
-                  {t.emptyText(t.tabGenerate)}
-                </Text>
-              </View>
-          ) : (
-              modules.map((item) => (
-                  <ModuleCard
-                      key={item.id}
-                      item={item}
-                      onDelete={onDelete}
-                      onRename={onRename}
-                      onOpen={(id) => router.push(`/module/${id}`)}
-                      onShare={async (mod) => {
-                        const text = mod.prompt
-                            ? `${mod.name}\n\n${mod.prompt}`
-                            : mod.name;
-                        await Share.share({ message: text, title: mod.name });
-                      }}
-                  />
-              ))
-          )}
-        </ScrollView>
-      </SafeAreaView>
-  );
-}
-
-function ModuleCard({
-                      item,
-                      onDelete,
-                      onRename,
-                      onOpen,
-                      onShare,
-                    }: {
-  item: StoredModule;
-  onDelete: (item: StoredModule) => void;
-  onRename: (item: StoredModule, newName: string) => void;
-  onOpen: (id: string) => void;
-  onShare: (item: StoredModule) => void;
-}) {
-  const { t } = useI18n();
-  const [copied, setCopied] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [editName, setEditName] = useState(item.name);
-
-  const onCopyId = async () => {
-    await Clipboard.setStringAsync(item.id);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const confirmRename = () => {
-    if (editName.trim() && editName.trim() !== item.name) {
-      onRename(item, editName.trim());
+  const paste = async () => {
+    const text = (await Clipboard.getStringAsync()).trim();
+    if (!text) {
+      Alert.alert(x.paste, x.pasteEmpty);
+      return;
     }
-    setEditing(false);
+    const saved = await upsertFromRawJson(text);
+    if (saved.ok) await load();
+    else Alert.alert(x.paste, x.pasteInvalid);
   };
 
-  const cancelRename = () => {
-    setEditName(item.name);
-    setEditing(false);
-  };
-
-  const dateStr = new Date(item.createdAt).toLocaleDateString(t.dateLocale, {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const columns = Math.max(3, Math.floor((screenWidth - 24) / 116));
 
   return (
-      <Pressable
-          style={({ pressed }) => [s.card, pressed && s.cardPressed]}
-          onPress={() => onOpen(item.id)}
-      >
-        {/* Top row: title + edit + delete */}
-        <View style={s.cardTop}>
-          <View style={s.cardTitleRow}>
-            {editing ? (
-                <>
-                  <TextInput
-                      style={s.titleInput}
-                      value={editName}
-                      onChangeText={setEditName}
-                      autoFocus
-                      onSubmitEditing={confirmRename}
-                      returnKeyType="done"
-                      maxLength={60}
-                  />
-                  <Pressable style={s.iconBtn} onPress={confirmRename} hitSlop={10}>
-                    <Ionicons name="checkmark" size={16} color="#34d399" />
-                  </Pressable>
-                  <Pressable style={s.iconBtn} onPress={cancelRename} hitSlop={10}>
-                    <Ionicons name="close" size={16} color={C.muted} />
-                  </Pressable>
-                </>
-            ) : (
-                <>
-                  <Text style={s.cardTitle} numberOfLines={1}>{item.name}</Text>
-                  <View style={s.vBadge}>
-                    <Text style={s.vBadgeText}>v{item.version}</Text>
-                  </View>
-                  <Pressable
-                      style={s.iconBtn}
-                      onPress={() => { setEditName(item.name); setEditing(true); }}
-                      hitSlop={10}
-                  >
-                    <Ionicons name="pencil-outline" size={15} color={C.muted} />
-                  </Pressable>
-                </>
-            )}
+    <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
+      <View style={s.header}>
+        <Text accessibilityRole="header" style={s.title}>{t.modulesTitle}</Text>
+        <Button label={x.paste} icon="clipboard-outline" kind="plain" onPress={() => void paste()} style={{ paddingHorizontal: 8 }} />
+      </View>
+
+      {modules === null ? null : modules.length === 0 ? (
+        <View style={s.empty}>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <AppIcon id="a" icon="wallet" color="#14a37f" size={52} />
+            <AppIcon id="b" icon="game-controller" color="#6b4dff" size={52} />
+            <AppIcon id="c" icon="flame" color="#f2683c" size={52} />
           </View>
-          {!editing && (
+          <Text style={s.emptyTitle}>{t.emptyTitle}</Text>
+          <Text style={s.emptyBody}>{x.emptyBody}</Text>
+          <Button label={x.goCreate} onPress={() => router.navigate('/(tabs)')} />
+        </View>
+      ) : (
+        <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 32, gap: 20 }}>
+          <View style={s.grid}>
+            {modules.map((m) => (
               <Pressable
-                  style={s.deleteBtn}
-                  onPress={() => onDelete(item)}
-                  hitSlop={10}
+                key={m.id}
+                accessibilityRole="button"
+                accessibilityLabel={m.name}
+                accessibilityActions={[{ name: 'longpress', label: x.more }]}
+                onAccessibilityAction={() => setSelected(m)}
+                onPress={() => router.push(`/module/${m.id}`)}
+                onLongPress={() => setSelected(m)}
+                style={({ pressed }) => [s.cell, { width: `${100 / columns}%` }, pressed && { opacity: 0.6 }]}
               >
-                <Ionicons name="trash-outline" size={16} color={C.error} />
+                <AppIcon id={m.id} icon={m.manifest.icon} color={m.manifest.color} size={68} />
+                <Text numberOfLines={2} style={s.name}>{m.name}</Text>
               </Pressable>
-          )}
-        </View>
+            ))}
+          </View>
+          <Text style={s.hint}>{x.holdHint}</Text>
+        </ScrollView>
+      )}
 
-        {/* Date */}
-        <Text style={s.cardDate}>{dateStr}</Text>
-
-        {/* ID + copia */}
-        <Pressable style={s.idRow} onPress={onCopyId} hitSlop={6}>
-          <Text style={s.idText} numberOfLines={1}>{item.id}</Text>
-          <Ionicons
-              name={copied ? 'checkmark' : 'copy-outline'}
-              size={13}
-              color={copied ? '#34d399' : C.faint}
-          />
-        </Pressable>
-
-        {/* Permissions */}
-        {item.permissions.length > 0 ? (
-            <View style={s.permsRow}>
-              {item.permissions.map((p) => (
-                  <View key={p} style={s.permChip}>
-                    <Text style={s.permChipText}>{PERM_ICON[p] ?? '•'} {p}</Text>
-                  </View>
-              ))}
-            </View>
-        ) : null}
-
-        {/* Footer */}
-        <View style={s.cardFooter}>
-          <Text style={s.openText}>{t.openModule}</Text>
-          <Ionicons name="arrow-forward" size={14} color={C.primary} />
-          <Pressable
-              style={s.shareBtn}
-              onPress={() => onShare(item)}
-              hitSlop={10}
-          >
-            <Ionicons name="share-outline" size={16} color={C.muted} />
-          </Pressable>
-        </View>
-      </Pressable>
+      <ModuleMenu module={selected} onClose={() => setSelected(null)} onChanged={() => void load()} />
+    </SafeAreaView>
   );
 }
 
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
-
-  header: {
-    paddingHorizontal: 20,
-    paddingTop: 8,
-    paddingBottom: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: C.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  h1: { fontSize: 26, fontWeight: '800', color: C.text, letterSpacing: -0.5 },
-  countBadge: {
-    backgroundColor: C.surface,
-    borderRadius: 20,
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  countText: { color: C.muted, fontSize: 13, fontWeight: '700' },
-
-  scroll: { padding: 16, gap: 12, paddingBottom: 32 },
-  scrollEmpty: { flex: 1 },
-
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 40 },
-  emptyIconWrapper: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: C.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  emptyTitle: { color: C.text, fontSize: 18, fontWeight: '700' },
-  emptyText: { color: C.muted, fontSize: 14, lineHeight: 21, textAlign: 'center', maxWidth: 260 },
-
-  card: {
-    backgroundColor: C.surface,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: C.border,
-    gap: 9,
-  },
-  cardPressed: { opacity: 0.72, transform: [{ scale: 0.99 }] },
-
-  cardTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
-  cardTitleRow: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  cardTitle: { color: C.text, fontSize: 17, fontWeight: '700', flexShrink: 1 },
-  titleInput: {
-    flex: 1,
-    color: C.text,
-    fontSize: 17,
-    fontWeight: '700',
-    borderBottomWidth: 1.5,
-    borderBottomColor: C.primary,
-    paddingVertical: 2,
-    paddingHorizontal: 0,
-    minWidth: 80,
-  },
-  iconBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 7,
-    backgroundColor: C.surfaceHigh,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  vBadge: {
-    backgroundColor: '#1e1b4b',
-    borderRadius: 6,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderWidth: 1,
-    borderColor: '#312e81',
-  },
-  vBadgeText: { color: C.primary, fontSize: 11, fontWeight: '700' },
-  deleteBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 8,
-    backgroundColor: C.errorSurface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: C.errorBorder,
-    flexShrink: 0,
-  },
-
-  cardDate: { color: C.muted, fontSize: 12 },
-  idRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: C.bg,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderWidth: 1,
-    borderColor: C.border,
-    alignSelf: 'flex-start',
-    maxWidth: '100%',
-  },
-  idText: { color: C.faint, fontSize: 11, fontFamily: 'monospace', flexShrink: 1 },
-
-  permsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  permChip: {
-    backgroundColor: C.bg,
-    borderRadius: 20,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  permChipText: { color: C.muted, fontSize: 11 },
-
-  cardFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 2,
-    borderTopWidth: 1,
-    borderTopColor: C.border,
-    paddingTop: 10,
-  },
-  openText: { color: C.primary, fontSize: 13, fontWeight: '600', flex: 1 },
-  shareBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: C.surfaceHigh,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: C.border,
-  },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 10 },
+  title: { color: C.text, fontSize: 30, fontWeight: '800', flexShrink: 1 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 22, paddingTop: 10 },
+  cell: { alignItems: 'center', gap: 8, paddingHorizontal: 6 },
+  name: { color: C.text, fontSize: 14, lineHeight: 18, textAlign: 'center' },
+  hint: { color: C.faint, fontSize: 14, lineHeight: 20, textAlign: 'center', paddingHorizontal: 24 },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 },
+  emptyTitle: { color: C.text, fontSize: 21, fontWeight: '700', marginTop: 6 },
+  emptyBody: { color: C.muted, fontSize: 16, lineHeight: 23, textAlign: 'center', marginBottom: 6 },
 });

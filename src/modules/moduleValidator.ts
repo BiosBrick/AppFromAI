@@ -7,61 +7,23 @@ import type { UiNode } from '../types/uiNodes';
 import { formatZodError, normalizeGeneratedModuleRaw } from '../ai/normalizeGeneratedModule';
 import { reportGenAppError } from '../debug/genAppDebug';
 import { scanGeneratedCode } from '../security/codeScanner';
-import { tryCompileModuleActions } from './moduleRunner';
-
-function hasWebGameNode(node: UiNode): boolean {
-  if (node.type === 'webGame') return true;
-  if (node.type === 'navigator') return Object.values(node.screens).some((s) => s.components.some(hasWebGameNode));
-  if ('components' in node && Array.isArray(node.components)) return node.components.some(hasWebGameNode);
-  return false;
-}
-
-/**
- * Detects browser-style game code that should run in WebView, not Hermes.
- * Catches cases where the AI generates webGame code but forgets the webGame UI node.
- */
-function looksLikeWebGameCode(code: string): boolean {
-  return (
-    /requestAnimationFrame\s*\(/.test(code) ||
-    /canvas\.addEventListener\s*\(/.test(code) ||
-    /document\.getElementById\s*\(/.test(code) ||
-    /ctx\s*\.\s*(fillRect|drawImage|clearRect|beginPath|arc|stroke)\s*\(/.test(code)
-  );
-}
+import { finalizeModuleCodeForVm, tryCompileModuleActions } from './moduleRunner';
+import { collectActions, hasWebGameNode, looksLikeWebGameCode, walkUi } from './uiTree';
 
 function looksLikeWebGameNetworkCode(code: string): boolean {
   return /\b(fetch|XMLHttpRequest|WebSocket|EventSource)\b|\bnavigator\s*\.\s*sendBeacon\b|\bimportScripts\s*\(/.test(code);
 }
 
-function collectButtonActions(node: UiNode): string[] {
-  // Se il button ha navigate, l'action è opzionale e non va validata
-  if (node.type === 'button') return node.action && !node.navigate ? [node.action] : [];
-  if (node.type === 'navigator') {
-    return Object.values(node.screens).flatMap((s) => {
-      const childActions = s.components.flatMap(collectButtonActions);
-      // Includi anche onFocus nella lista delle action da validare.
-      return s.onFocus ? [s.onFocus, ...childActions] : childActions;
-    });
-  }
-  if (node.type === 'gamepad') {
-    return node.buttons.map((b) => b.action).filter(Boolean);
-  }
-  if (node.type === 'timer') {
-    return node.tickAction ? [node.tickAction] : [];
-  }
-  if (node.type === 'gameView') {
-    const acts: string[] = [];
-
-    if (node.tickAction) acts.push(node.tickAction);
-    if (node.onTapAction) acts.push(node.onTapAction);
-    if (node.onCollideAction) acts.push(node.onCollideAction);
-    if (node.onOutOfBoundsAction) acts.push(node.onOutOfBoundsAction);
-    return acts;
-  }
-  if ('components' in node && Array.isArray(node.components)) {
-    return node.components.flatMap(collectButtonActions);
-  }
-  return [];
+/** Destinazioni di navigazione inesistenti: porterebbero a una schermata vuota. */
+function findBrokenNavigation(ui: UiNode): string[] {
+  if (ui.type !== 'navigator') return [];
+  const known = new Set(Object.keys(ui.screens));
+  const broken = new Set<string>();
+  if (!known.has(ui.initialScreen)) broken.add(ui.initialScreen);
+  walkUi(ui, (n) => {
+    if (n.type === 'button' && n.navigate && n.navigate !== '__back' && !known.has(n.navigate)) broken.add(n.navigate);
+  });
+  return [...broken];
 }
 
 function formatCodeScanError(reason: string): string {
@@ -112,6 +74,24 @@ function fixUiForWebGame(ui: UiNode): UiNode {
   return ui;
 }
 
+function parses(code: string): boolean {
+  try {
+    new Function(code);
+    return true;
+  } catch (e) {
+    // Hermes non conosce tutta la sintassi del browser (es. class): lì il giudice è la WebView.
+    return /\bclass\b/.test(code) && /class|invalid statement|invalid expression/i.test((e as Error).message);
+  }
+}
+
+/** Preferisce il sorgente originale; le riparazioni testuali servono solo se non è analizzabile. */
+function fixWebGameSource(code: string): string | null {
+  const plain = code.replace(/^\uFEFF/, '').trim();
+  if (parses(plain)) return plain;
+  const repaired = finalizeModuleCodeForVm(code);
+  return parses(repaired) ? repaired : null;
+}
+
 export type ValidateResult =
   | { ok: true; module: GeneratedModulePayload }
   | { ok: false; error: string };
@@ -128,12 +108,23 @@ export function validateGeneratedModule(raw: unknown): ValidateResult {
           ? Object.keys(normalized as object).slice(0, 30)
           : [],
     });
-    return { ok: false, error: 'Il modulo generato ha una struttura non valida.' };
+    return { ok: false, error: `Struttura non valida:\n${errText}` };
   }
   // Detect webGame by UI node OR by browser-style code patterns (AI sometimes forgets webGame UI node)
   const uiHasWebGame = hasWebGameNode(parsed.data.ui);
   const codeIsWebGame = looksLikeWebGameCode(parsed.data.code);
   const isWebGame = uiHasWebGame || codeIsWebGame;
+
+  const brokenNav = findBrokenNavigation(parsed.data.ui);
+  if (brokenNav.length > 0) {
+    return { ok: false, error: `Schermate inesistenti in "navigate" o "initialScreen": ${brokenNav.join(', ')}` };
+  }
+
+  if (isWebGame) {
+    const fixed = fixWebGameSource(parsed.data.code);
+    if (!fixed) return { ok: false, error: 'JavaScript del gioco non valido: codice troncato o parentesi non bilanciate.' };
+    parsed.data.code = fixed;
+  }
 
   const scan = scanGeneratedCode(parsed.data.code);
   if (!scan.ok) {
@@ -169,7 +160,8 @@ export function validateGeneratedModule(raw: unknown): ValidateResult {
       });
       return { ok: false, error: compileResult.error };
     }
-    const uiActions = [...new Set(collectButtonActions(parsed.data.ui))];
+    const uiActions = collectActions(parsed.data.ui);
+    parsed.data.code = compileResult.source;
     const missing = uiActions.filter((a) => !(a in compileResult.actions));
     if (missing.length > 0) {
       const err = `Azioni nell'UI non trovate nel codice: ${missing.join(', ')}. Rigenerare il modulo.`;

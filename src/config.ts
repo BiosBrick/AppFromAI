@@ -15,5 +15,5 @@ export function getDefaultOllamaBaseUrl(): string {
 /** Nome modello come in `ollama list` (es. gemma2:4b). */
 export function getDefaultOllamaModel(): string {
   const m = process.env.EXPO_PUBLIC_OLLAMA_MODEL?.trim();
-  return m || 'gemma4e4';
+  return m || 'gemma3:4b';
 }

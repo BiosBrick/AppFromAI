@@ -1,15 +1,16 @@
-import { ReactNode, useEffect, useMemo, useRef, useCallback } from 'react';
+import { Fragment, ReactNode, useEffect, useMemo, useRef, useCallback, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import {
   ActivityIndicator,
-  FlatList,
   Image,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type ImageStyle,
   type TextStyle,
   type ViewStyle,
@@ -34,6 +35,12 @@ import {
   type SkFont,
 } from '@shopify/react-native-skia';
 import type { UiLayoutProps, UiNode, UiStyleProps, UiTheme } from '../types/uiNodes';
+import { isVisible } from '../modules/uiTree';
+import { safeIcon } from '../ui/AppIcon';
+import { readableOn } from '../ui/theme';
+import {
+  ChartWidget, ListWidget, ProgressWidget, SelectWidget, SliderWidget, StatWidget, SwitchWidget, interpolate,
+} from './widgets';
 
 export type ResolvedTheme = Required<UiTheme>;
 
@@ -125,6 +132,10 @@ export type RenderCtx = {
   webGameAllowNetwork?: boolean;
   /** Ref al WebView per inviare eventi gamepad */
   webViewRef?: React.RefObject<WebView | null>;
+  /** Titolo già mostrato nell'intestazione dell'host: evita di ripeterlo. */
+  hostTitle?: string;
+  /** Errore JavaScript avvenuto dentro il gioco. */
+  onGameError?: (message: string) => void;
 };
 
 function getBound(state: Record<string, unknown>, key: string): string {
@@ -956,10 +967,15 @@ function buildWebGameHtml(code: string, width: number, height: number, allowNetw
   if(window.navigator){try{Object.defineProperty(window.navigator,'sendBeacon',{value:function(){denied();},writable:false,configurable:false});}catch(e){window.navigator.sendBeacon=function(){denied();};}}
   try{Object.defineProperty(window,'importScripts',{value:denied,writable:false,configurable:false});}catch(e){window.importScripts=denied;}
 })();`;
+  // Senza rete la CSP chiude anche le vie indirette (immagini, font, iframe) verso l'esterno.
+  const csp = allowNetwork
+    ? ''
+    : `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:">`;
   return `<!DOCTYPE html>
 <html>
 <head>
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+${csp}
+<meta name="viewport" content="width=${width},user-scalable=no">
 <style>
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
 html,body{width:100%;height:100%;background:#000;overflow:hidden;touch-action:none;}
@@ -983,6 +999,10 @@ __def('ctx',__ctx);
 __def('WIDTH',__W);
 __def('HEIGHT',__H);
 __def('sendState',function(p){try{window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(JSON.stringify({type:'state',patch:p}));}catch(e){}});
+var __errSent=false;
+function __fail(m){if(__errSent)return;__errSent=true;try{window.ReactNativeWebView.postMessage(JSON.stringify({type:'error',message:String(m)}));}catch(e){}}
+window.addEventListener('error',function(e){__fail(e.message+(e.lineno?' (line '+e.lineno+')':''));});
+window.addEventListener('unhandledrejection',function(e){__fail(e.reason&&e.reason.message||e.reason);});
 ${networkGuard}
 ${gameKitRuntime}
 
@@ -990,10 +1010,13 @@ ${gameKitRuntime}
 function __onMsg(e){try{var d=JSON.parse(e.data);if(d&&d.type==='btn'&&typeof window.__onBtn==='function')window.__onBtn(d.id,d.on);}catch(ex){}}
 document.addEventListener('message',__onMsg);window.addEventListener('message',__onMsg);
 
+</script>
+<script>
 /* --- GAME CODE (runs in global scope so RAF/setTimeout work as expected) --- */
 try{
 ${safeCode}
 }catch(__err){
+  __fail(__err&&__err.message||__err);
   /* Use __ctx (never overridable) so error display always works */
   __ctx.fillStyle='#1a0808';__ctx.fillRect(0,0,__W,__H);
   __ctx.fillStyle='#f87171';__ctx.font='bold 14px sans-serif';__ctx.textAlign='center';
@@ -1023,30 +1046,30 @@ function WebGameNode({
 
   const gw = node.width ?? 360;
   const gh = node.height ?? 600;
+  // Il canvas mantiene le coordinate logiche; la WebView viene ingrandita fino a riempire lo schermo.
+  const [area, setArea] = useState({ width: 0, height: 0 });
+  const window = useWindowDimensions();
+  const room = { width: area.width || window.width, height: Math.max(240, window.height - 150) };
+  const scale = Math.min(room.width / gw, room.height / gh);
   const code = ctx.webgameCode ?? '// no game code';
   const allowNetwork = ctx.webGameAllowNetwork === true;
   const html = useMemo(() => buildWebGameHtml(code, gw, gh, allowNetwork), [code, gw, gh, allowNetwork]);
 
   const onMessage = useCallback((event: WebViewMessageEvent) => {
     try {
-      const data = JSON.parse(event.nativeEvent.data) as { type: string; patch?: Record<string, unknown> };
+      const data = JSON.parse(event.nativeEvent.data) as { type: string; patch?: Record<string, unknown>; message?: string };
       if (data.type === 'state' && data.patch) {
         ctx.setState(data.patch);
+      } else if (data.type === 'error') {
+        ctx.onGameError?.(String(data.message ?? ''));
       }
     } catch { /* ignore parse errors */ }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
-    <View
-      key={nodeKey}
-      style={[{
-        width: gw,
-        height: gh,
-        overflow: 'hidden',
-        alignSelf: 'center',
-      }, layoutToViewStyle(node.layout)]}
-    >
+    <View key={nodeKey} onLayout={(e) => setArea(e.nativeEvent.layout)} style={{ width: '100%', alignItems: 'center' }}>
+      <View style={{ width: Math.floor(gw * scale), height: Math.floor(gh * scale), overflow: 'hidden' }}>
       <WebView
         ref={webViewRef}
         source={{ html }}
@@ -1061,16 +1084,28 @@ function WebGameNode({
         mediaPlaybackRequiresUserAction={false}
         onMessage={onMessage}
         androidLayerType="hardware"
+        textZoom={100}
+        overScrollMode="never"
       />
+      </View>
     </View>
   );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+const TEXT_VARIANTS: Record<string, TextStyle> = {
+  display: { fontSize: 44, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  title: { fontSize: 20, fontWeight: '700' },
+  subtitle: { fontSize: 16, lineHeight: 23 },
+  body: { fontSize: 16, lineHeight: 23 },
+  caption: { fontSize: 13, lineHeight: 18 },
+};
+
 export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): ReactNode {
   const key = `${keyPrefix}-${'id' in node && node.id ? node.id : node.type}`;
   const t = ctx.theme;
+  if (!isVisible(node.visibleWhen, ctx.state)) return null;
 
   switch (node.type) {
     case 'navigator':
@@ -1087,19 +1122,22 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
             node.padding != null ? { padding: node.padding } : null,
           ]}
         >
-          <Text style={{ fontSize: 22, fontWeight: '800', color: t.text, marginBottom: 4, letterSpacing: -0.4 }}>
-            {node.title}
-          </Text>
+          {node.title && node.title.trim() !== ctx.hostTitle?.trim() ? (
+            <Text accessibilityRole="header" style={{ fontSize: 24, fontWeight: '800', color: t.text, marginBottom: 2 }}>
+              {node.title}
+            </Text>
+          ) : null}
           {node.components.map((c: UiNode, i: number) => renderNode(c, ctx, `${key}-${i}`))}
         </View>
       );
 
     case 'text': {
-      const content = node.bind != null ? getBound(ctx.state, node.bind) : (node.text ?? '');
+      const content = node.bind != null ? getBound(ctx.state, node.bind) : interpolate(node.text ?? '', ctx.state);
+      if (!content && node.bind) return null;
       return (
         <Text
           key={key}
-          style={applyTextStyle({ fontSize: 16, color: t.text, ...layoutToTextStyle(node.layout) }, node.style)}
+          style={applyTextStyle({ color: t.text, ...TEXT_VARIANTS[node.variant ?? 'body'], ...(node.variant === 'caption' || node.variant === 'subtitle' ? { color: t.muted } : {}), ...layoutToTextStyle(node.layout) }, node.style)}
         >
           {content}
         </Text>
@@ -1178,14 +1216,21 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
           ? '#7f1d1d'
           : variant === 'secondary'
           ? t.surface
+          : variant === 'ghost'
+          ? 'transparent'
           : t.primary;
 
       const btnStyle = applyStyle(
         {
           backgroundColor: baseBg,
-          paddingVertical: 14,
-          borderRadius: 12,
+          paddingVertical: 13,
+          paddingHorizontal: 12,
+          minHeight: 50,
+          borderRadius: 14,
           alignItems: 'center',
+          justifyContent: 'center',
+          flexDirection: 'row',
+          gap: 8,
           ...(variant === 'secondary'
             ? { borderWidth: 1, borderColor: t.border }
             : variant === 'danger'
@@ -1197,7 +1242,14 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
       );
 
       const btnTextStyle = applyTextStyle(
-        { color: '#fff', fontWeight: '700', fontSize: 16 },
+        {
+          color:
+            variant === 'secondary' ? t.text
+            : variant === 'ghost' ? t.primary
+            : readableOn(node.style?.backgroundColor ?? baseBg),
+          fontWeight: '700',
+          fontSize: 16,
+        },
         node.style
       );
 
@@ -1214,75 +1266,56 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
           key={key}
           style={({ pressed }) => [btnStyle, pressed && { opacity: 0.8 }]}
           disabled={busy}
+          accessibilityRole="button"
+          accessibilityLabel={interpolate(node.text, ctx.state)}
           onPress={onPress}
         >
           {busy ? (
-            <ActivityIndicator color="#fff" size="small" />
+            <ActivityIndicator color={btnTextStyle.color as string} size="small" />
           ) : (
-            <Text style={btnTextStyle}>{node.text}</Text>
+            <Fragment>
+              {node.icon ? (
+                <Ionicons name={safeIcon(node.icon, 'ellipse')} size={(btnTextStyle.fontSize ?? 16) + 3} color={btnTextStyle.color as string} />
+              ) : null}
+              {node.text ? (
+                <Text style={[btnTextStyle, { textAlign: 'center', flexShrink: 1 }]}>{interpolate(node.text, ctx.state)}</Text>
+              ) : null}
+            </Fragment>
           )}
         </Pressable>
       );
     }
 
-    case 'list': {
-      const raw = ctx.state[node.bind];
-      const items = Array.isArray(raw) ? (raw as unknown[]) : [];
+    case 'list':
+      return <ListWidget key={key} node={node} ctx={ctx} style={layoutToViewStyle(node.layout)} />;
+
+    case 'switch':
+      return <SwitchWidget key={key} node={node} ctx={ctx} style={layoutToViewStyle(node.layout)} />;
+
+    case 'slider':
+      return <SliderWidget key={key} node={node} ctx={ctx} style={layoutToViewStyle(node.layout)} />;
+
+    case 'select':
+      return <SelectWidget key={key} node={node} ctx={ctx} style={layoutToViewStyle(node.layout)} />;
+
+    case 'progress':
+      return <ProgressWidget key={key} node={node} ctx={ctx} style={layoutToViewStyle(node.layout)} />;
+
+    case 'chart':
+      return <ChartWidget key={key} node={node} ctx={ctx} style={layoutToViewStyle(node.layout)} />;
+
+    case 'stat':
+      return <StatWidget key={key} node={node} ctx={ctx} style={layoutToViewStyle(node.layout)} />;
+
+    case 'icon':
       return (
-        <FlatList
-          key={key}
-          style={layoutToViewStyle(node.layout)}
-          data={items}
-          keyExtractor={(_, i) => `${key}-row-${i}`}
-          scrollEnabled={false}
-          ListEmptyComponent={
-            <Text style={{ color: t.muted, fontSize: 14 }}>{node.emptyText ?? 'Nessun elemento'}</Text>
-          }
-          renderItem={({ item }) => {
-            let mainLabel = '';
-            let subLabel = '';
-            if (typeof item === 'string') {
-              mainLabel = item;
-            } else if (item && typeof item === 'object' && !Array.isArray(item)) {
-              const obj = item as Record<string, unknown>;
-              // Cerca un campo "principale" da mostrare in grassetto
-              const primary = obj.name ?? obj.title ?? obj.label ?? obj.text ?? obj.description;
-              if (primary != null) {
-                mainLabel = String(primary);
-                // Tutti gli altri campi (esclusi id e il campo principale) come sottotitolo
-                subLabel = Object.entries(obj)
-                  .filter(([k, v]) =>
-                    !['id', 'name', 'title', 'label', 'text', 'description'].includes(k) &&
-                    v !== null && v !== undefined && v !== ''
-                  )
-                  .map(([k, v]) => {
-                    if (typeof v === 'boolean') return `${k}: ${v ? '✓' : '✗'}`;
-                    return `${k}: ${String(v)}`;
-                  })
-                  .join('   ·   ');
-              } else {
-                // Nessun campo noto → mostra tutto come coppie chiave: valore
-                mainLabel = Object.entries(obj)
-                  .filter(([k, v]) => k !== 'id' && v !== null && v !== undefined && v !== '')
-                  .map(([k, v]) => {
-                    if (typeof v === 'boolean') return `${k}: ${v ? '✓' : '✗'}`;
-                    return `${k}: ${String(v)}`;
-                  })
-                  .join('   ·   ');
-              }
-            } else {
-              mainLabel = String(item ?? '');
-            }
-            return (
-              <View style={{ paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: t.border, gap: 3 }}>
-                <Text style={{ color: t.text, fontWeight: mainLabel && subLabel ? '600' : '400' }}>{mainLabel}</Text>
-                {subLabel ? <Text style={{ color: t.muted, fontSize: 13 }}>{subLabel}</Text> : null}
-              </View>
-            );
-          }}
-        />
+        <View key={key} style={[{ alignItems: 'center' }, layoutToViewStyle(node.layout)]}>
+          <Ionicons name={safeIcon(node.name, 'ellipse')} size={node.size ?? 32} color={node.color ?? t.primary} />
+        </View>
       );
-    }
+
+    case 'divider':
+      return <View key={key} style={[{ height: 1, backgroundColor: t.border }, layoutToViewStyle(node.layout)]} />;
 
     case 'box': {
       const dir = node.direction ?? 'column';
@@ -1335,7 +1368,19 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
           : raw && typeof raw === 'object' && typeof (raw as Record<string, unknown>).uri === 'string'
           ? ((raw as Record<string, unknown>).uri as string)
           : '';
-      if (!uri) return <Text key={key} style={{ color: t.muted, fontSize: 14 }}>Nessuna immagine</Text>;
+      if (!uri) {
+        return (
+          <View
+            key={key}
+            style={[
+              { height: node.height ?? 180, borderRadius: 14, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, alignItems: 'center', justifyContent: 'center' },
+              layoutToViewStyle(node.layout),
+            ]}
+          >
+            <Ionicons name="image-outline" size={34} color={t.muted} />
+          </View>
+        );
+      }
       return (
         <Image
           key={key}

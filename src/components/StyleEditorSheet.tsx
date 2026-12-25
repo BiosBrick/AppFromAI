@@ -18,19 +18,9 @@ import {
   isValidHex,
 } from '../modules/styleEditor';
 import type { ColorEntry, TextEntry } from '../modules/styleEditor';
+import { C as theme } from '../ui/theme';
 
-const C = {
-  bg: '#0b1120',
-  surface: '#1a2236',
-  surfaceHigh: '#1f2d45',
-  border: '#2d3f5c',
-  primary: '#6366f1',
-  text: '#e8edf5',
-  muted: '#7a92b3',
-  faint: '#3d5070',
-  success: '#34d399',
-  overlay: 'rgba(0,0,0,0.7)',
-};
+const C = { ...theme, surfaceHigh: theme.raised, overlay: 'rgba(3,5,10,0.68)' };
 
 // ── Color row with inline palette picker ─────────────────────────────────────
 function ColorRow({

@@ -44,6 +44,12 @@ export type UiStyleProps = {
   opacity?: number;
 };
 
+/** Dati di un grafico: numeri semplici o punti con etichetta e colore. */
+export type ChartPoint = { label?: string; value: number; color?: string };
+
+/** Visibilità: "bind", "!bind", "bind==valore" oppure "bind!=valore". */
+type Conditional = { visibleWhen?: string };
+
 /** Schermata interna a un navigator. */
 export type NavigatorScreen = {
   type: 'screen';
@@ -56,7 +62,7 @@ export type NavigatorScreen = {
   onFocus?: string;
 };
 
-export type UiNode =
+export type UiNode = Conditional & (
   | {
       type: 'navigator';
       initialScreen: string;
@@ -70,8 +76,10 @@ export type UiNode =
       gap?: number;
       padding?: number;
       theme?: UiTheme;
+      /** Action chiamata all'apertura: ricarica i dati salvati. */
+      onFocus?: string;
     }
-  | { type: 'text'; id?: string; text?: string; bind?: string; layout?: UiLayoutProps; style?: UiStyleProps }
+  | { type: 'text'; id?: string; text?: string; bind?: string; variant?: 'display' | 'title' | 'subtitle' | 'body' | 'caption'; layout?: UiLayoutProps; style?: UiStyleProps }
   | {
       type: 'input';
       id: string;
@@ -91,11 +99,88 @@ export type UiNode =
       /** Naviga direttamente a questa schermata (solo dentro navigator). "__back" per tornare indietro. */
       navigate?: string;
       actionInput?: Record<string, unknown>;
-      variant?: 'primary' | 'secondary' | 'danger';
+      variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+      /** Nome Ionicons. */
+      icon?: string;
       layout?: UiLayoutProps;
       style?: UiStyleProps;
     }
-  | { type: 'list'; id?: string; bind: string; emptyText?: string; layout?: UiLayoutProps }
+  | {
+      type: 'list';
+      id?: string;
+      bind: string;
+      emptyText?: string;
+      /** Chiavi dell'elemento da mostrare (default: name/title/label/text). */
+      titleKey?: string;
+      subtitleKey?: string;
+      valueKey?: string;
+      iconKey?: string;
+      /** Booleano dell'elemento: mostra una spunta. */
+      doneKey?: string;
+      /** Action con input { item, index, id }. */
+      itemAction?: string;
+      toggleAction?: string;
+      deleteAction?: string;
+      layout?: UiLayoutProps;
+    }
+  | { type: 'switch'; id: string; bind: string; label?: string; action?: string; layout?: UiLayoutProps }
+  | {
+      type: 'slider';
+      id: string;
+      bind: string;
+      label?: string;
+      min?: number;
+      max?: number;
+      step?: number;
+      unit?: string;
+      action?: string;
+      layout?: UiLayoutProps;
+    }
+  | {
+      type: 'select';
+      id: string;
+      bind: string;
+      label?: string;
+      options: { label: string; value: string }[];
+      action?: string;
+      layout?: UiLayoutProps;
+    }
+  | {
+      type: 'progress';
+      id?: string;
+      bind: string;
+      max?: number;
+      /** Bind del massimo, se varia. */
+      maxBind?: string;
+      variant?: 'bar' | 'ring';
+      /** Testo al centro/sopra: supporta {{bind}}. */
+      label?: string;
+      color?: string;
+      size?: number;
+      layout?: UiLayoutProps;
+    }
+  | {
+      type: 'chart';
+      id?: string;
+      bind: string;
+      kind?: 'bar' | 'line' | 'donut';
+      height?: number;
+      color?: string;
+      emptyText?: string;
+      layout?: UiLayoutProps;
+    }
+  | {
+      type: 'stat';
+      id?: string;
+      bind: string;
+      label: string;
+      unit?: string;
+      icon?: string;
+      color?: string;
+      layout?: UiLayoutProps;
+    }
+  | { type: 'icon'; id?: string; name: string; size?: number; color?: string; layout?: UiLayoutProps }
+  | { type: 'divider'; id?: string; layout?: UiLayoutProps }
   | {
       type: 'box';
       id?: string;
@@ -186,7 +271,8 @@ export type UiNode =
       layout?: UiLayoutProps;
       onCollideAction?: string;
       onOutOfBoundsAction?: string;
-    };
+    }
+);
 
 /** Oggetto della scena di gioco. I campi vx/vy/gravity abilitano fisica automatica nel renderer. */
 export type SceneObject = {

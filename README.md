@@ -42,7 +42,7 @@ You just *describe what you want*, and AppFromAI builds it — right there, righ
      AppFromAI validates, compiles, and runs it in a secure sandbox
                               ↓
          A real, interactive, hardware-connected app.
-               On your phone. In under 30 seconds.
+               On your phone.
 ```
 
 Every generated app — called a **module** — is a first-class citizen. It has its own screen, its own persistent state, its own access to native device hardware, and it can even call other modules like functions.
@@ -156,11 +156,27 @@ Every generated app is a **module** — a single, self-contained JSON object wit
 }
 ```
 
-**The manifest** declares identity and permissions.  
+**The manifest** declares identity, icon, color and permissions.  
 **The UI** is a declarative tree of native components — screens, inputs, buttons, lists, images, even a full game canvas with a physics ticker.  
 **The code** is JavaScript that runs in a secure sandbox, calling a rich, permission-gated API.
 
-The AI generates all three at once. AppFromAI validates and compiles them before anything runs.
+The AI generates all three at once. Before saving, AppFromAI validates the module, compiles it and **runs every action against a simulated API**, first with empty fields and then with filled ones. If something breaks, the exact error goes back to the model for a fix (up to three attempts).
+
+### UI components
+
+`text` · `button` · `input` · `textarea` · `switch` · `slider` · `select` · `list` (checkbox, tap and delete actions) · `stat` · `progress` (bar, ring) · `chart` (bar, line, donut) · `image` · `icon` · `divider` · `card` · `box` · `timer` · `gameView` · `gamepad` · `webGame` · `audioRecorder` · `qrScanner`
+
+Any component can be shown conditionally with `visibleWhen`, and texts can include `{{state}}` values.
+
+---
+
+## Living with your apps
+
+- **Ready-made apps** — habits, expenses, focus timer, bill splitter, shopping list and a neon arcade game work immediately, with no AI configured
+- **Edit with AI** — describe a change; the current app is sent to the model, and your saved data stays
+- **Repair with AI** — when an app fails while you use it, one tap sends the error to the model
+- **Undo** — go back through the last 10 versions
+- **Share** — export an app as JSON and paste it on another device
 
 ---
 
@@ -261,12 +277,16 @@ AppFromAI runs AI-generated code on your device. That requires a serious, layere
 - Every declared UI action must exist in the compiled code
 
 **Before a module runs:**
-- A native permission consent screen shows the user exactly what hardware/data the module wants
+- A consent screen shows exactly what the module wants to use. The choice is remembered and can be reset; a module's own private storage needs no consent
 - Only permissions declared in the manifest and granted by the user are active
+
+> The sandbox limits mistakes and casual misuse. It is not a boundary against deliberately hostile code: paste only modules you trust.
 
 **While a module runs:**
 - The sandbox API is the only interface to native capabilities — no direct OS access
-- Actions are killed after 8 seconds
+- Actions stop after 8 seconds of inactivity; waiting for the camera, a scan or the microphone does not count
+- Host globals such as `fetch` are hidden, so network access always goes through the permission check
+- Games run in a WebView whose content policy blocks external requests unless network access is granted
 - Return values must be JSON-serializable
 - Cross-module call depth is capped at 3 levels
 
@@ -285,9 +305,10 @@ AppFromAI works with any LLM that can produce structured JSON — with built-in 
 | **Ollama** (local) | Any model via `/api/chat` — runs on your own hardware, fully private |
 | **OpenAI** | Any OpenAI-compatible API endpoint |
 | **Claude** | Anthropic Messages API |
-| **Mock mode** | Instant, offline demo modules for testing — no AI needed |
 
-The generation pipeline includes automatic retry with targeted hints on failure: if the JSON is truncated, if an action is missing, if the code has a runtime error — AppFromAI tells the model exactly what went wrong and asks it to regenerate intelligently.
+Responses are streamed, so you watch the app take shape and can cancel at any time. **Test connection** in each provider's settings checks the address and key, and lists the available models.
+
+API keys are stored on the device in AsyncStorage, which is not encrypted.
 
 ---
 
@@ -336,6 +357,13 @@ npx expo run:android  # Android — tested ✅
 npx expo run:ios      # iOS — not yet tested ⚠️
 ```
 
+```bash
+npm test           # engine, AI client and templates
+npm run typecheck
+```
+
+Network access for generated apps is off by default. To enable it, set `EXPO_PUBLIC_ENABLE_MODULE_NETWORK=true` in `.env`.
+
 > **Platform status:**
 > - ✅ **Android** — tested and working
 > - ⚠️ **iOS** — code is compatible but not yet tested on a real device or simulator. Contributions welcome.
@@ -351,7 +379,9 @@ npx expo run:ios      # iOS — not yet tested ⚠️
 3. Set the URL to your machine's local IP:
    - Real device: `http://192.168.1.x:11434`
    - Android emulator: `http://10.0.2.2:11434`
-4. Set the model name to match `ollama list`
+4. Start Ollama with `OLLAMA_HOST=0.0.0.0` so the phone can reach it, then tap **Test connection** and pick a model
+
+Bigger models build noticeably better apps; very small ones often fail the automatic checks.
 
 ### Use OpenAI or Claude
 
@@ -366,7 +396,7 @@ app/
   (tabs)/
     index.tsx        Generate screen — the main prompt interface
     modules.tsx      Module library — browse, open, delete
-    settings.tsx     AI provider, language, mock mode
+    settings.tsx     AI provider, language
   module/[id].tsx    Module runner — permission gate + live renderer
   _layout.tsx        Root layout, providers
 
@@ -374,8 +404,13 @@ src/
   ai/
     aiClient.ts      LLM request pipeline (Ollama / OpenAI / Claude)
     modulePrompt.ts  System prompt engineering — the full generation contract
-    mockModules.ts   Offline demo modules
+    providers.ts     Claude, OpenAI-compatible and Ollama requests
+    transport.ts     Streaming HTTP with cancellation
+    parseResponse.ts JSON repair and live preview data
     normalizeGeneratedModule.ts  Pre-Zod normalization & type coercion
+
+  generation/        Live preview screen and generation hook
+  templates/         Ready-made apps
 
   capabilities/
     motherApi.ts     The full sandboxed API exposed to module code
@@ -385,10 +420,12 @@ src/
     moduleStore.ts   AsyncStorage persistence for saved modules
     moduleValidator.ts  Zod + static scan + action cross-validation
     moduleRunner.ts  new Function compilation + action execution
+    smokeTest.ts     Runs every action before the module is saved
 
   renderer/
     DynamicRenderer.tsx   State machine, navigator, action runner
     components.tsx        JSON UI tree → React Native components
+    widgets.tsx           Charts, sliders, lists and other data widgets
     ModulePermissionGate.tsx  Native consent UI before hardware access
 
   security/
@@ -413,10 +450,9 @@ src/
 ## Roadmap
 
 ### 🧩 New UI components
-- [x] **WebView** — embed any website or web content inline inside a generated module; the AI can generate a `webview` node that opens in an in-app browser with a single tap
-- [ ] **Charts** — bar, line, and pie chart components in the declarative UI tree; generated modules can visualize data without a single line of chart code
+- [x] **Charts** — bar, line and donut
 - [ ] **Map view** — display GPS coordinates and routes on an interactive map, directly inside any generated module
-- [ ] **Rich list items** — list rows with avatar, subtitle, badge, and swipe-to-delete, so the AI can generate beautiful data-driven apps instead of plain text lists
+- [x] **Rich list items** — subtitle, value, icon, checkbox and delete
 
 ### ⚡ Platform power
 - [ ] **Background scheduler** — trigger any module action on a cron schedule while the app is closed; habit reminders, data sync, periodic sensor readings
@@ -425,12 +461,12 @@ src/
 
 ### 🤝 Sharing & community
 - [x] **Module rename** — tap the module name to rename it directly from the library screen, without regenerating
-- [ ] **Module export & import** — export any module as a single JSON file and share it via AirDrop, link, or QR code; anyone with AppFromAI can import and run it instantly
+- [x] **Module export & import** — share as JSON, paste to import
 - [ ] **Module marketplace** — a curated feed of community-built modules; browse, preview, and install in one tap
 
 ### 🛠️ Developer experience
 - [ ] **Live module editor** — edit a module's UI or code directly inside the app and hot-reload it without regenerating from scratch
-- [ ] **Smart auto-fix** — when a module throws a runtime error, automatically send the stack trace to the LLM and apply the patch; one tap from error to working app
+- [x] **Repair with AI** — send a runtime error to the model in one tap
 
 ---
 

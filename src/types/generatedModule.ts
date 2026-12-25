@@ -27,6 +27,9 @@ export const manifestSchema = z.object({
   permissions: z.array(z.enum(MOTHER_ALLOWED_PERMISSIONS)).default([]),
   entry: z.string().min(1),
   ui: z.string().min(1),
+  /** Icona (nome Ionicons) e colore mostrati nel launcher. */
+  icon: z.string().optional(),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
 });
 
 export type ModuleManifest = z.infer<typeof manifestSchema>;
@@ -98,10 +101,13 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
       gap: z.number().optional(),
       padding: z.number().optional(),
       theme: uiThemeSchema.optional(),
+      onFocus: z.string().optional(),
     }),
     z
       .object({
         type: z.literal('text'),
+        visibleWhen: z.string().optional(),
+        variant: z.enum(['display', 'title', 'subtitle', 'body', 'caption']).optional(),
         id: z.string().optional(),
         text: z.string().optional(),
         bind: z.string().optional(),
@@ -111,6 +117,7 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
     z
       .object({
         type: z.literal('input'),
+        visibleWhen: z.string().optional(),
         id: z.string(),
         placeholder: z.string().optional(),
         bind: z.string(),
@@ -121,6 +128,7 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
     z
       .object({
         type: z.literal('textarea'),
+        visibleWhen: z.string().optional(),
         id: z.string(),
         placeholder: z.string().optional(),
         bind: z.string(),
@@ -130,25 +138,119 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
     z
       .object({
         type: z.literal('button'),
+        visibleWhen: z.string().optional(),
         id: z.string(),
         text: z.string(),
         action: z.string().optional(),
         navigate: z.string().optional(),
         actionInput: z.record(z.string(), z.unknown()).optional(),
-        variant: z.enum(['primary', 'secondary', 'danger']).optional(),
+        variant: z.enum(['primary', 'secondary', 'danger', 'ghost']).optional(),
+        icon: z.string().optional(),
         style: uiStylePropsSchema.optional(),
       })
       .extend({ layout: uiLayoutPropsSchema.optional() }),
     z
       .object({
         type: z.literal('list'),
+        visibleWhen: z.string().optional(),
         id: z.string().optional(),
         bind: z.string(),
         emptyText: z.string().optional(),
+        titleKey: z.string().optional(),
+        subtitleKey: z.string().optional(),
+        valueKey: z.string().optional(),
+        iconKey: z.string().optional(),
+        doneKey: z.string().optional(),
+        itemAction: z.string().optional(),
+        toggleAction: z.string().optional(),
+        deleteAction: z.string().optional(),
       })
       .extend({ layout: uiLayoutPropsSchema.optional() }),
     z.object({
+      type: z.literal('switch'),
+      visibleWhen: z.string().optional(),
+      id: z.string(),
+      bind: z.string(),
+      label: z.string().optional(),
+      action: z.string().optional(),
+      layout: uiLayoutPropsSchema.optional(),
+    }),
+    z.object({
+      type: z.literal('slider'),
+      visibleWhen: z.string().optional(),
+      id: z.string(),
+      bind: z.string(),
+      label: z.string().optional(),
+      min: z.number().optional(),
+      max: z.number().optional(),
+      step: z.number().positive().optional(),
+      unit: z.string().optional(),
+      action: z.string().optional(),
+      layout: uiLayoutPropsSchema.optional(),
+    }),
+    z.object({
+      type: z.literal('select'),
+      visibleWhen: z.string().optional(),
+      id: z.string(),
+      bind: z.string(),
+      label: z.string().optional(),
+      options: z.array(z.object({ label: z.string(), value: z.string() })).min(1),
+      action: z.string().optional(),
+      layout: uiLayoutPropsSchema.optional(),
+    }),
+    z.object({
+      type: z.literal('progress'),
+      visibleWhen: z.string().optional(),
+      id: z.string().optional(),
+      bind: z.string(),
+      max: z.number().optional(),
+      maxBind: z.string().optional(),
+      variant: z.enum(['bar', 'ring']).optional(),
+      label: z.string().optional(),
+      color: z.string().optional(),
+      size: z.number().optional(),
+      layout: uiLayoutPropsSchema.optional(),
+    }),
+    z.object({
+      type: z.literal('chart'),
+      visibleWhen: z.string().optional(),
+      id: z.string().optional(),
+      bind: z.string(),
+      kind: z.enum(['bar', 'line', 'donut']).optional(),
+      height: z.number().optional(),
+      color: z.string().optional(),
+      emptyText: z.string().optional(),
+      layout: uiLayoutPropsSchema.optional(),
+    }),
+    z.object({
+      type: z.literal('stat'),
+      visibleWhen: z.string().optional(),
+      id: z.string().optional(),
+      bind: z.string(),
+      label: z.string(),
+      unit: z.string().optional(),
+      icon: z.string().optional(),
+      color: z.string().optional(),
+      layout: uiLayoutPropsSchema.optional(),
+    }),
+    z.object({
+      type: z.literal('icon'),
+      visibleWhen: z.string().optional(),
+      id: z.string().optional(),
+      name: z.string(),
+      size: z.number().optional(),
+      color: z.string().optional(),
+      layout: uiLayoutPropsSchema.optional(),
+    }),
+    z.object({
+      type: z.literal('divider'),
+      visibleWhen: z.string().optional(),
+      id: z.string().optional(),
+      layout: uiLayoutPropsSchema.optional(),
+    }),
+    z.object({
       type: z.literal('box'),
+      visibleWhen: z.string().optional(),
       id: z.string().optional(),
       direction: z.enum(['row', 'column']).optional(),
       gap: z.number().optional(),
@@ -173,6 +275,7 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
     z
       .object({
         type: z.literal('card'),
+        visibleWhen: z.string().optional(),
         id: z.string().optional(),
         components: z.array(uiNodeSchema),
         style: uiStylePropsSchema.optional(),
@@ -181,6 +284,7 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
     z
       .object({
         type: z.literal('image'),
+        visibleWhen: z.string().optional(),
         id: z.string().optional(),
         bind: z.string(),
         height: z.number().optional(),
@@ -189,6 +293,7 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
     z
       .object({
         type: z.literal('audioRecorder'),
+        visibleWhen: z.string().optional(),
         id: z.string().optional(),
         statusBind: z.string().optional(),
       })
@@ -196,6 +301,7 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
     z
       .object({
         type: z.literal('qrScanner'),
+        visibleWhen: z.string().optional(),
         id: z.string().optional(),
         hint: z.string().optional(),
       })
@@ -203,6 +309,7 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
     z
       .object({
         type: z.literal('timer'),
+        visibleWhen: z.string().optional(),
         id: z.string().optional(),
         tickAction: z.string(),
         intervalMs: z.number().optional(),
@@ -214,6 +321,7 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
     z
       .object({
         type: z.literal('webGame'),
+        visibleWhen: z.string().optional(),
         id: z.string().optional(),
         width: z.number().optional(),
         height: z.number().optional(),
@@ -222,6 +330,7 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
     z
       .object({
         type: z.literal('gamepad'),
+        visibleWhen: z.string().optional(),
         id: z.string().optional(),
         direction: z.enum(['row', 'dpad', 'split']).optional(),
         buttons: z.array(
@@ -240,6 +349,7 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
     z
       .object({
         type: z.literal('gameView'),
+        visibleWhen: z.string().optional(),
         id: z.string().optional(),
         bind: z.string(),
         width: z.number().optional(),
@@ -274,4 +384,13 @@ export type StoredModule = {
   createdAt: string;
   permissions: MotherPermission[];
   prompt?: string;
+  updatedAt?: string;
+  /** Permessi già accettati dall'utente per questo modulo. */
+  granted?: MotherPermission[];
+  /** Versioni precedenti, dalla più recente: consentono di annullare una modifica AI. */
+  history?: ModuleVersion[];
+};
+
+export type ModuleVersion = Pick<StoredModule, 'name' | 'version' | 'manifest' | 'ui' | 'code'> & {
+  savedAt: string;
 };
