@@ -33,6 +33,7 @@ export type ExtraStrings = {
   };
   phases: Record<Exclude<GenerationPhase, 'repairing'>, string>;
   repairing: (attempt: number) => string;
+  improving: string;
   longWait: string;
   cancel: string;
   close: string;
@@ -122,7 +123,8 @@ const it: ExtraStrings = {
     limits: { live_internet_data: "servono dati da internet in tempo reale", controls_other_devices: "un’app non può comandare altri dispositivi", reads_other_apps: "non posso leggere le altre app", recognises_photo_content: "non posso riconoscere cosa c’è in una foto", draws_over_live_camera: "non posso disegnare sopra la fotocamera", '3d_graphics': "la grafica 3D non è disponibile" },
   },
   phases: { thinking: 'Capisco cosa serve', designing: 'Disegno le schermate', coding: 'Scrivo la logica', testing: 'Provo ogni pulsante' },
-  repairing: (n) => `Il collaudo ha trovato un errore: lo correggo (tentativo ${n} di 3)`,
+  repairing: (n) => `C’è un errore da correggere: ci riprovo (tentativo ${n} di 3)`,
+  improving: 'L’app funziona già: provo a migliorarla.',
   longWait: 'Tieni aperta l’app finché non ha finito.',
   cancel: 'Annulla',
   close: 'Chiudi',
@@ -226,7 +228,8 @@ const en: ExtraStrings = {
     limits: { live_internet_data: "it needs live data from the internet", controls_other_devices: "an app cannot control other devices", reads_other_apps: "I cannot read other apps", recognises_photo_content: "I cannot recognise what is in a photo", draws_over_live_camera: "I cannot draw over the live camera", '3d_graphics': "3D graphics are not available" },
   },
   phases: { thinking: 'Working out what you need', designing: 'Designing the screens', coding: 'Writing the logic', testing: 'Trying every button' },
-  repairing: (n) => `Testing found an error: fixing it (attempt ${n} of 3)`,
+  repairing: (n) => `There is an error to fix: trying again (attempt ${n} of 3)`,
+  improving: 'The app already works: trying to improve it.',
   longWait: 'Keep the app open until it is done.',
   cancel: 'Cancel',
   close: 'Close',
@@ -330,7 +333,8 @@ const es: ExtraStrings = {
     limits: { live_internet_data: "necesita datos de internet en tiempo real", controls_other_devices: "una app no puede controlar otros aparatos", reads_other_apps: "no puedo leer otras apps", recognises_photo_content: "no puedo reconocer qué hay en una foto", draws_over_live_camera: "no puedo dibujar sobre la cámara", '3d_graphics': "los gráficos 3D no están disponibles" },
   },
   phases: { thinking: 'Entiendo lo que necesitas', designing: 'Diseño las pantallas', coding: 'Escribo la lógica', testing: 'Pruebo cada botón' },
-  repairing: (n) => `La prueba encontró un error: lo corrijo (intento ${n} de 3)`,
+  repairing: (n) => `Hay un error que corregir: lo intento de nuevo (intento ${n} de 3)`,
+  improving: 'La app ya funciona: intento mejorarla.',
   longWait: 'Mantén la app abierta hasta que termine.',
   cancel: 'Cancelar',
   close: 'Cerrar',
@@ -434,7 +438,8 @@ const fr: ExtraStrings = {
     limits: { live_internet_data: "il faut des données d’internet en direct", controls_other_devices: "une app ne peut pas commander d’autres appareils", reads_other_apps: "je ne peux pas lire les autres apps", recognises_photo_content: "je ne peux pas reconnaître le contenu d’une photo", draws_over_live_camera: "je ne peux pas dessiner sur la caméra", '3d_graphics': "la 3D n’est pas disponible" },
   },
   phases: { thinking: 'Je cerne ton besoin', designing: 'Je dessine les écrans', coding: 'J’écris la logique', testing: 'J’essaie chaque bouton' },
-  repairing: (n) => `Le test a trouvé une erreur : je la corrige (essai ${n} sur 3)`,
+  repairing: (n) => `Il y a une erreur à corriger : je réessaie (essai ${n} sur 3)`,
+  improving: 'L’app fonctionne déjà : j’essaie de l’améliorer.',
   longWait: 'Garde l’app ouverte jusqu’à la fin.',
   cancel: 'Annuler',
   close: 'Fermer',
@@ -538,7 +543,8 @@ const de: ExtraStrings = {
     limits: { live_internet_data: "dafür braucht es Live-Daten aus dem Internet", controls_other_devices: "eine App kann keine anderen Geräte steuern", reads_other_apps: "ich kann andere Apps nicht lesen", recognises_photo_content: "ich kann den Inhalt eines Fotos nicht erkennen", draws_over_live_camera: "ich kann nicht über das Kamerabild zeichnen", '3d_graphics': "3D-Grafik ist nicht verfügbar" },
   },
   phases: { thinking: 'Ich verstehe die Aufgabe', designing: 'Ich gestalte die Ansichten', coding: 'Ich schreibe die Logik', testing: 'Ich teste jeden Knopf' },
-  repairing: (n) => `Der Test fand einen Fehler: Ich behebe ihn (Versuch ${n} von 3)`,
+  repairing: (n) => `Ein Fehler muss behoben werden: neuer Versuch (${n} von 3)`,
+  improving: 'Die App funktioniert schon: Ich versuche, sie zu verbessern.',
   longWait: 'Lass die App geöffnet, bis sie fertig ist.',
   cancel: 'Abbrechen',
   close: 'Schließen',

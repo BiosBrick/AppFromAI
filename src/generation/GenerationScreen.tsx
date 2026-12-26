@@ -85,7 +85,7 @@ function Body({ progress, prompt, onCancel }: { progress: GenerationProgress; pr
             ))}
           </View>
           <View style={{ flexDirection: 'row', gap: 14 }}>
-            <Text style={[s.note, attempt > 1 && { color: C.warning }]}>{attempt > 1 ? x.repairing(attempt) : x.longWait}</Text>
+            <Text style={[s.note, attempt > 1 && !progress.improving && { color: C.warning }]}>{progress.improving ? x.improving : attempt > 1 ? x.repairing(attempt) : x.longWait}</Text>
             <Text style={s.time}>{seconds}s</Text>
           </View>
         </View>

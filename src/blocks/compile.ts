@@ -1,3 +1,4 @@
+import { TILTING } from './pieces';
 import type { GeneratedModulePayload, MotherPermission } from '../types/generatedModule';
 import type { UiNode, UiTheme } from '../types/uiNodes';
 import { LOOPING_SOUNDS, noteFrequency, SOUND_NAMES } from '../capabilities/soundSynth';
@@ -21,12 +22,20 @@ type List = {
   checkable: boolean; inline: boolean; filter?: string; filterKey: string; searchKey: string; start: Raw[]; buttons: Raw[][];
 };
 /** `doubts`: l'app funziona, ma qualcosa probabilmente non è come l'utente se l'aspetta. */
-export type CompileResult = { ok: true; module: GeneratedModulePayload; doubts: string[] } | { ok: false; problem: string };
+/** Un pezzo tolto: dove stava nella scheda, e come chiamarlo se ha un nome leggibile. */
+export type Lost = { at: string; name?: string };
+export type CompileResult = { ok: true; module: GeneratedModulePayload; doubts: string[]; /** Nomi dei pezzi tolti perché sbagliati. */ dropped?: Lost[] } | { ok: false; problem: string };
 
 /** Nomi parlanti per il modello, tipo interno per il motore. */
 const ALIASES: Record<string, Raw> = {
   tic_tac_toe: { type: 'board', game: 'tictactoe' }, connect_four: { type: 'board', game: 'connect4' }, memory_pairs: { type: 'board', game: 'memory' }, drawing_board: { type: 'arcade', kind: 'draw', hero: '🎨' },
 };
+/** Suoni chiesti con un altro nome. */
+const LIKE_SOUNDS: [RegExp, string][] = [
+  [/^(dice|roll|shuffle|spin|cards?|tap|pop|tock|button|select|switch|key)s?$/i, 'click'], [/^(ding|chime|bells|notification|notify|alert|reminder|dong)$/i, 'bell'], [/^(ring|ringtone|telephone)$/i, 'phone'],
+  [/^(win|winner|victory|tada|fanfare|correct|right|complete|completed|done|finish|level_?up|magic)$/i, 'success'], [/^(wrong|incorrect|fail|failure|lose|lost|game_?over|no)$/i, 'error'],
+  [/^(warn|warning|attention|caution)$/i, 'buzzer'], [/^(cheer|cheering|crowd|clapping)$/i, 'applause'], [/^(boom|bomb|blast|thunder)$/i, 'explosion'], [/^(sos|police|ambulance|emergency)$/i, 'siren'], [/^(sea|waves?|water)$/i, 'ocean'], [/^(heart|pulse)$/i, 'heartbeat'], [/^(birds|chirp|tweet)$/i, 'bird'], [/^(white_?noise|static)$/i, 'noise'],
+];
 /** Versi che il sintetizzatore non sa fare: li dice la voce del telefono. */
 const VERSES: [RegExp, string, string][] = [
   [/^(bark|dog|woof|cane|bau)/i, 'Bau bau!', 'Woof woof!'], [/^(meow|cat|gatto|miao)/i, 'Miaaao!', 'Meow!'], [/^(moo|cow|mucca|muu)/i, 'Muuuu!', 'Mooo!'], [/^(oink|pig|maiale)/i, 'Oink oink!', 'Oink oink!'],
@@ -35,6 +44,8 @@ const VERSES: [RegExp, string, string][] = [
 ];
 const asList = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter((x): x is Raw => Boolean(x) && typeof x === 'object') : []);
 const asText = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '');
+/** Ciò che le formule possono leggere da un timer. */
+const TIMER_NAMES = ['phase', 'current_phase', 'currentPhase', 'round', 'seconds', 'remaining', 'running'];
 const CLOCK_LABEL = /^((ora|orario)( d\S+ .*)?|a che ora|time|hour|hora|heure|uhrzeit)$/i;
 const unquoted = (v: unknown): string => asText(v).replace(/^\{+([^{}]*)\}+$/, '$1').trim();
 const asTexts = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.map(asText).filter(Boolean))] : []);
@@ -73,9 +84,118 @@ function themeFrom(color: string): UiTheme {
   return { bg: mix(primary, '#080b12', 0.93), surface: mix(primary, '#10151f', 0.86), border: mix(primary, '#1d2433', 0.72), primary, text: '#f4f6fb', muted: mix(primary, '#9aa5b8', 0.8) };
 }
 
+/** Parentesi e marcatori della risposta finiti dentro un testo: \"voto > 5'}]}]}<tool_call|>\". */
+function withoutLeftovers(v: unknown): unknown {
+  if (typeof v === 'string') return v.replace(/\s*(?:\}\]\}|<\|?tool_call|<\|?end_of|<eos>)[^]*$/, '');
+  if (Array.isArray(v)) return v.map(withoutLeftovers);
+  return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutLeftovers(x)])) : v;
+}
+
+/** I numeri che ogni pezzo pronto mostra già da sé, con i nomi che il modello dà loro. */
+const QUIZ_SHOWS = 'score punteggio punti points correct corrette best record question questions domanda domande total totale answer risposta';
+const SHOWS: Record<string, string> = {
+  timer: 'phase fase round rounds giro giri remaining rimanente rimanenti seconds secondi time tempo running',
+  stopwatch: 'elapsed time tempo trascorso seconds secondi lap laps giro giri running',
+  quiz: QUIZ_SHOWS, flashcards: QUIZ_SHOWS,
+  hangman: 'lives vite errors errori wrong attempts tentativi letters lettere word parola won lost over finished finita',
+  memory: 'moves mosse score punteggio best record over finished finita', board: 'wins win vittorie score punteggio turn turno winner vincitore player giocatore over finished finita',
+  keypad: 'result risultato display expression espressione',
+};
+const PLAIN_WORDS = 'current is left now attuale corrente count counter player giocatore p1 p2 x o a b 1 2 num number text status value game ready completed fatti fatte'.split(' ');
+const wordsOf = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().split('_').filter(Boolean);
+/** I nomi usati nelle formule di un pezzo di scheda, senza testi fissi, funzioni e "elenco.campo". */
+function namesUsed(node: unknown, prop = ''): string[] {
+  if (Array.isArray(node)) return node.flatMap((x) => namesUsed(x, prop));
+  if (node && typeof node === 'object') return Object.entries(node).flatMap(([k, v]) => (['act', 'key', 'list', 'icon', 'style', 'size', 'sensor', 'section', 'loop'].includes(k) ? [] : namesUsed(v, k)));
+  const text = asText(node);
+  const formulas = ['to', 'when', 'place', 'on', 'after', 'times'].includes(prop) && !text.includes('{') ? [text] : [...text.matchAll(/\{+([^{}]+)\}+/g)].map((m) => m[1]);
+  return [...new Set(formulas.flatMap((f) => [...f.replace(/'[^']*'|"[^"]*"/g, ' ').matchAll(/(?<![\w.])([A-Za-z_]\w*)(?![\w(]|\s*\()/g)].map((m) => m[1])).filter((n) => !/^(and|or|not|true|false)$/i.test(n)))];
+}
+
+/**
+ * "Registra serie" con i valori {serie} e {peso}, che però sono campi dell'elenco e non della pagina:
+ * se mancano tutti il modulo dell'elenco fa già quel lavoro, se ne manca qualcuno gli si dà un campo.
+ */
+function fixAddButtons(spec: Raw, sections: { items: Raw[] }[]): void {
+  const all = sections.flatMap((s) => s.items);
+  const same = (a: unknown, b: unknown) => keyOf(a).toLowerCase() === keyOf(b).toLowerCase();
+  const known: unknown[] = [...asList(spec.data).map((d) => d.key), ...all.filter((i) => i.type === 'input' || i.type === 'collection').map((i) => i.key || i.label), ...(all.some((i) => i.type === 'timer') ? TIMER_NAMES : [])];
+  // "Scatta" e "Salva" separati: quello che un tasto prende e l'altro salva è un valore della pagina.
+  const taken = all.filter((i) => i.type === 'button' || i.type === 'every').flatMap((i) => asList(i.do)).filter((e) => ['set', 'photo', 'scan', 'locate', 'sensor', 'record'].includes(asText(e.act))).map((e) => keyOf(e.key));
+  for (const e of all.filter((i) => i.type === 'button').flatMap((i) => asList(i.do)).filter((x) => x.act === 'add')) {
+    for (const v of Object.values((e.values ?? {}) as Raw).map(unquoted)) {
+      const key = taken.find((k) => k && same(k, v));
+      if (!key || known.some((k) => same(k, key))) continue;
+      known.push(key);
+      spec.data = [...asList(spec.data), { key, value: '' }];
+    }
+  }
+  for (const section of sections) {
+    section.items = section.items.flatMap((i): Raw[] => {
+      if (i.type !== 'button') return [i];
+      const todo = asList(i.do);
+      const before: Raw[] = [];
+      const shots: Raw[] = [];
+      const clean: Raw[] = [];
+      let useless = false;
+      for (const e of todo.filter((x) => x.act === 'add')) {
+        const list = all.find((x) => x.type === 'collection' && same(x.key, e.list));
+        const given = (e.values ?? {}) as Raw;
+        for (const [name, v] of Object.entries(given)) {
+          // Il campo della pagina c'è, ma con un nome un po' diverso ("peso_oggi" per "peso"): è quello.
+          const f = asList(list?.fields).find((x) => same(x.key || x.label, unquoted(v)));
+          if (!f || [...known, ...todo.map((x) => x.key)].some((k) => same(k, unquoted(v)))) continue;
+          const wanted = keyOf(f.key || f.label).toLowerCase();
+          const label = (x: Raw) => asText(x.label).replace(/\s*\([^)]*\)\s*$/, '').trim().toLowerCase();
+          const near = all.filter((x) => x.type === 'input' && !Object.values(given).some((o) => same(unquoted(o), x.key || x.label)) && ((label(x) && label(x) === label(f)) || keyOf(x.key).toLowerCase().startsWith(`${wanted}_`) || keyOf(x.key).toLowerCase().endsWith(`_${wanted}`)));
+          if (near.length === 1) given[name] = keyOf(near[0].key || near[0].label);
+        }
+        const values = Object.values(given).map(unquoted);
+        const lost = asList(list?.fields).filter((f) => values.some((v) => /^\w+$/.test(v) && same(v, f.key || f.label)) && ![...known, ...todo.map((x) => x.key)].some((k) => same(k, f.key || f.label)));
+        if (!list || lost.length === 0) continue;
+        if (lost.length === values.length && todo.every((x) => ['add', 'sound', 'vibrate', 'say'].includes(asText(x.act)))) { useless = true; continue; }
+        for (const f of lost) {
+          const key = keyOf(f.key || f.label);
+          const kind = asText(f.kind);
+          known.push(key);
+          if (kind === 'photo') shots.push({ act: 'photo', key });
+          else if (kind === 'location') shots.push({ act: 'locate', key });
+          else if (kind !== 'audio' && kind !== 'formula') {
+            before.push({ type: 'input', key, label: asText(f.label) || key, unit: f.unit, options: f.options, ...(kind === 'rating' ? { kind: 'slider', min: 1, max: 5, step: 1, value: '3' } : { kind: kind === 'time' ? 'text' : kind || 'text', value: kind === 'date' ? 'today' : undefined }) });
+            if (['text', 'longtext', 'number'].includes(kind)) clean.push({ act: 'set', key, to: "''" });
+          }
+        }
+      }
+      if (useless && section.items.length > 1) return [];
+      return before.length + shots.length === 0 ? [i] : [...before, { ...i, do: [...shots, ...todo, ...clean] }];
+    });
+  }
+}
+
+/** Vero se il nome serve solo a commentare un numero ("bmi < 18.5", "{bmi}") e non entra in altri conti. */
+function onlyCommented(key: string, text: string): boolean {
+  const number = "\\d+(?:\\.\\d+)?(?!\\s*[-+*/%^\\w.])";
+  const comment = new RegExp(`(?<![\\w.])${key}\\s*[<>]=?\\s*${number}`, 'g');
+  if (!comment.test(text)) return false;
+  const rest = text.replace(comment, ' ').replace(new RegExp(`\\{\\s*(?:round\\(\\s*)?${key}\\s*(?:(?:,\\s*\\d+\\s*)?\\))?\\s*\\}`, 'g'), ' ');
+  return !new RegExp(`(?<![\\w.])${key}(?!\\w)`).test(rest);
+}
+
+/** Come chiamare un pezzo tolto, per dirlo a chi usa l'app. */
+const nameOf = (i: Raw): string | undefined => {
+  const raw = asText(i.text ?? i.label ?? i.title);
+  const clean = raw.replace(/\{[^{}]*\}?/g, '…').trim();
+  return raw && (/[a-zà-ÿ]{2}/i.test(clean) || !raw.includes('{')) ? clean.slice(0, 60) : undefined;
+};
+/** La scheda senza i pezzi tolti: è quella da confrontare con le promesse. */
+export function withoutPieces<T>(spec: T, dropped: Lost[]): T {
+  const sections = (spec as { sections?: unknown }).sections;
+  return { ...spec, sections: asList(sections).map((s, n) => ({ ...s, items: asList(s.items).filter((_, m) => !dropped.some((d) => d.at === `${n}.${m}`)) })) };
+}
+
 /** `salvage`: toglie i pezzi secondari sbagliati invece di rifiutare tutta l'app. */
 export function compileSpec(raw: unknown, opts: { language?: string; salvage?: boolean } = {}): CompileResult {
-  const spec = (raw ?? {}) as Raw;
+  const spec = withoutLeftovers(raw ?? {}) as Raw;
   const T = textsFor(opts.language);
   const problems: string[] = [];
   const problem = (text: string) => { if (!problems.includes(text)) problems.push(text); };
@@ -90,7 +210,7 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
   const manifest = (perms: MotherPermission[]) => ({ id, name, version: '1.0.0', runtime: 'javascript' as const, icon, color, permissions: perms, entry: 'logic.js', ui: 'ui.json' });
   const keptSpec = `${SPEC_MARK} const SPEC = ${JSON.stringify({ ...spec, plan: undefined })};\n`;
 
-  const sections = asList(spec.sections).map((s) => ({ title: asText(s.title), items: asList(s.items).map((i) => ({ ...i, ...ALIASES[asText(i.type)] }) as Raw) })).filter((s) => s.items.length > 0);
+  const sections = asList(spec.sections).map((s, n) => ({ title: asText(s.title), items: asList(s.items).map((i, m) => ({ ...i, ...ALIASES[asText(i.type)], at: `${n}.${m}` }) as Raw) })).filter((s) => s.items.length > 0);
   // Righe aggiunte a un elenco mai dichiarato: l'elenco si crea dai valori, così i dati si vedono e si contano.
   for (const s of [...sections]) for (const i of [...s.items]) for (const e of [...asList(i.do), ...asList(i.buttons).flatMap((x) => asList(x.do))]) {
     const key = keyOf(e.list);
@@ -101,12 +221,13 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
     const kindOf = (v: unknown) => (/^\{?\s*today\(\)/.test(asText(v)) ? 'date' : /^\{?\s*time\(\)/.test(asText(v)) ? 'time' : items.some((x) => x.type === 'input' && keyOf(x.key) === keyOf(unquoted(v)) && ['number', 'slider'].includes(asText(x.kind))) ? 'number' : 'text');
     s.items.push({ type: 'collection', key, title: nice(key), add_text: '', fields: own.map(([k, v]) => ({ key: k, label: nice(k), kind: kindOf(v) })) });
   }
+  fixAddButtons(spec, sections);
   const all = sections.flatMap((s) => s.items);
 
   const arcade = all.find((i) => i.type === 'arcade');
   if (arcade) {
     const kind = ARCADE_KINDS.find((k) => k === arcade.kind) ?? 'dodge';
-    const tilt = arcade.tilt === true && ['snake', 'maze', 'dodge', 'catch', 'shoot', 'breakout'].includes(kind);
+    const tilt = arcade.tilt === true && TILTING.includes(kind);
     const good = emojisOf(arcade.good);
     const bad = emojisOf(arcade.bad);
     const game = {
@@ -152,9 +273,15 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
   // Un valore di partenza da estrarre o calcolare (numero segreto, data di oggi) si decide alla prima apertura.
   const opening: Raw[] = asList(spec.on_open);
   const atStart = (key: string, to: string) => { if (!opening.some((e) => keyOf(e.key) === key)) opening.push({ act: 'set', key, to, when: `${key} == ''` }); };
+  // Un dato con il nome di una raccolta, o di ciò che il timer calcola da solo, li nasconderebbe.
+  const taken = new Set([...all.filter((i) => i.type === 'collection').map((i) => keyOf(i.key).toLowerCase()), ...(all.some((i) => i.type === 'timer') ? TIMER_NAMES.map((n) => n.toLowerCase()) : [])]);
+  const written = new Set([...JSON.stringify([sections, opening]).matchAll(/"key":"(\w+)"/g)].map((m) => m[1].toLowerCase()));
+  // "seconds" che dà la durata a una fase è una durata scelta, non il tempo che resta.
+  const lasting = new Set(all.filter((i) => i.type === 'timer').flatMap((i) => [i.rounds, ...asList(i.phases).map((x) => x.seconds)]).flatMap((f) => asText(f).toLowerCase().match(/[a-z_]\w*/g) ?? []));
   for (const d of asList(spec.data)) {
     const key = keyOf(d.key);
-    let text = asText(d.value);
+    if (taken.has(key.toLowerCase()) && !lasting.has(key.toLowerCase()) && !(/[-+*/(]/.test(asText(d.value)) && namesUsed([`{${asText(d.value).replace(/[{}]/g, '')}}`]).length > 0) && (!written.has(key.toLowerCase()) || !TIMER_NAMES.some((n) => n.toLowerCase() === key.toLowerCase()))) continue;
+    let text = asText(d.value).replace(/^(null|undefined)$/i, '');
     if (key && /^\{?\s*(random|pick|password|today|now|hour)\s*\(.*\)\s*\}?$/i.test(text)) { atStart(key, text); text = ''; }
     if (key && !known().has(key)) data.push({ key, value: text !== '' && Number.isFinite(Number(text)) ? Number(text) : text === 'true' ? true : text === 'false' ? false : text });
   }
@@ -250,6 +377,30 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
       return false;
     });
   }
+  // "pick(nome)" vuole un nome fra tutti: se il campo è di un elenco solo, è "pick(piatti.nome)".
+  const wholeList = (v: unknown): unknown => {
+    if (typeof v === 'string') return v.replace(/\b(sum|avg|count|min|max|last|first|list|pick)\(\s*([A-Za-z_]\w*)\s*(?=[,)])/g, (all_, fn: string, n: string) => {
+      const owners = lists.filter((l) => !l.twin && l.fields.some((f) => f.key === n));
+      return owners.length === 1 && !known().has(n) ? `${fn}(${owners[0].key}.${n}` : all_;
+    });
+    if (Array.isArray(v)) return v.map(wholeList);
+    return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, wholeList(x)])) : v;
+  };
+  for (const i of all) if (i.type === 'button') i.do = wholeList(i.do);
+  // Un tasto della pagina che usa i campi di una riga ("ricordami {nome}") non saprebbe quale riga: va anche lui su ogni riga.
+  for (const section of sections) {
+    section.items = section.items.filter((i) => {
+      if (i.type !== 'button' || asText(i.text).includes('{') || asList(i.do).some((e) => e.act === 'add' || e.act === 'clear')) return true;
+      const free = namesUsed([i.do, i.when]).filter((n) => !known().has(n) && !(TIMER_NAMES.includes(n) && all.some((x) => x.type === 'timer')));
+      if (free.length === 0 || lists.some((l) => namesUsed([i.do, i.when]).includes(l.key))) return true;
+      const owner = lists.find((l) => !l.twin && free.every((n) => l.fields.some((f) => f.key === n)));
+      const home = owner && all.find((x) => x.type === 'collection' && keyOf(x.key) === owner.key);
+      if (!home || asList(home.buttons).length >= 4) return true;
+      const { type: _type, when: _when, ...button } = i;
+      home.buttons = [...asList(home.buttons), button];
+      return false;
+    });
+  }
   // Estrarre a ogni lettura del sensore farebbe lampeggiare le risposte: vale la soglia usata lì accanto.
   for (const i of sections.flatMap((s) => s.items)) {
     const list = i.type === 'every' ? asList(i.do) : [];
@@ -293,7 +444,8 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
   for (const e of everyEffect) {
     const key = keyOf(e.key);
     const isField = lists.some((l) => l.fields.some((f) => f.key === key));
-    if (key && ['set', 'photo', 'scan', 'locate', 'sensor', 'record'].includes(asText(e.act)) && !known().has(key) && !isField) data.push({ key, value: e.act === 'sensor' ? 0 : '' });
+    const onPage = isField && e.act !== 'set' && all.some((i) => asList(i.do).includes(e));
+    if (key && ['set', 'photo', 'scan', 'locate', 'sensor', 'record'].includes(asText(e.act)) && !known().has(key) && (!isField || onPage)) data.push({ key, value: e.act === 'sensor' ? 0 : '' });
   }
 
   // Un risultato che un pulsante "Calcola" copia dai campi resterebbe vecchio: diventa una formula sempre aggiornata.
@@ -302,7 +454,7 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
     const sets = everyEffect.filter((e) => e.act === 'set' && keyOf(e.key) === d.key);
     // Un valore di partenza che è una formula ("sum(spese.euro)") e che nessuno cambia: va calcolato, non mostrato come testo.
     const own = unquoted(d.value);
-    if (sets.length === 0 && typeof d.value === 'string' && /[(*\/]/.test(own)) {
+    if (sets.length === 0 && typeof d.value === 'string' && /[(*\/]| [-+] /.test(own)) {
       try {
         const { names: used } = parse(own);
         if (used.length > 0 && used.every((n) => [...known()].some((k) => k.toLowerCase() === n.split('.')[0].toLowerCase()))) { derived.push({ key: d.key, value: own }); continue; }
@@ -317,18 +469,50 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
     } catch { /* la formula sbagliata viene segnalata più avanti */ }
   }
 
+  // Il risultato è calcolato in un numero, ma il commento legge un dato rimasto a zero: è quel numero.
+  const results = all.filter((i) => i.type === 'stat').map((i) => unquoted(i.value)).filter((f) => {
+    try { const { names: used } = parse(f); return used.length > 0 && /[*\/^(]/.test(f) && used.every((n) => inputs.some((i) => i.key === n)); } catch { return false; }
+  });
+  const idle = data.filter((d) => (d.value === 0 || d.value === '') && !derived.some((x) => x.key === d.key) && !everyEffect.some((e) => keyOf(e.key) === d.key) && namesUsed(all).includes(d.key));
+  if (results.length === 1 && idle.length === 1 && onlyCommented(idle[0].key, JSON.stringify(all))) derived.push({ key: idle[0].key, value: results[0] });
+
   // ── Formule e testi ───────────────────────────────────────────────────────
   const names = known();
   const hasTimer = all.some((i) => i.type === 'timer');
-  if (hasTimer) ['phase', 'current_phase', 'currentPhase', 'round', 'seconds', 'remaining', 'running'].forEach((n) => { if (!names.has(n)) names.add(n); });
+  if (hasTimer) TIMER_NAMES.forEach((n) => { if (!names.has(n)) names.add(n); });
   const rowNames = new Set(lists.flatMap((l) => l.fields.map((f) => f.key)));
+  // "timer.rounds_completed", "score", o un "moves" fermo a zero: il pezzo pronto li mostra già da sé, basta togliere il doppione.
+  const pieces = all.map((i) => (i.game === 'memory' ? 'memory' : asText(i.type))).filter((t) => SHOWS[t]);
+  const repeated = (i: Raw): boolean => {
+    if (!['stat', 'text', 'progress'].includes(asText(i.type)) || pieces.length === 0) return false;
+    const own = (v: unknown) => asText(v).replace(/\b(?:timer|stopwatch|quiz|game|hangman)\./gi, '');
+    // "Con 10 punti hai vinto un gelato" lo dice solo questa app.
+    if (i.type === 'text' && /[<>=]=?\s*(?:[2-9]|\d{2,})/.test(asText(i.text))) return false;
+    const used = namesUsed(i.type === 'text' ? own(i.text) : [`{${own(i.value).replace(/[{}]/g, '')}}`, { when: i.when }]);
+    const alive = (n: string) => [...names, ...rowNames].some((k) => k.toLowerCase() === n.toLowerCase()) && !idle.some((d) => d.key === n);
+    return used.length > 0 && used.every((n) => !alive(n) && pieces.some((p) => { const w = wordsOf(n); return w.some((x) => SHOWS[p].split(' ').includes(x)) && w.every((x) => SHOWS[p].split(' ').includes(x) || PLAIN_WORDS.includes(x)); }));
+  };
+  for (const s of sections) s.items = s.items.filter((i) => {
+    if (!repeated(i)) return true;
+    // Delle istruzioni resta la parte che non ripete il numero.
+    const rest = i.type === 'text' ? asText(i.text).split(/(?<=[.!?])\s+(?![^{]*\})/).filter((t) => !t.includes('{') && !t.includes('}') && /[a-zà-ÿ]{3}/i.test(t)).join(' ') : '';
+    if (rest) i.text = rest;
+    return Boolean(rest);
+  });
+  const gone = sections.filter((s) => s.items.length === 0).map((s) => s.title.toLowerCase());
+  if (gone.length > 0) for (const s of sections) s.items = s.items.flatMap((i) => {
+    const todo = i.type === 'button' ? asList(i.do).filter((e) => !(e.act === 'goto' && gone.includes(asText(e.section).toLowerCase()))) : [];
+    return i.type !== 'button' || todo.length === asList(i.do).length ? [i] : todo.length > 0 ? [{ ...i, do: todo }] : [];
+  });
+  // Una scheda rimasta vuota sarebbe una pagina bianca.
+  sections.splice(0, sections.length, ...sections.filter((s) => s.items.length > 0));
   const optionsOf = (key: string): string[] | undefined => {
     const bare = key.split('.').pop() as string;
     return inputs.find((i) => i.key === key)?.options ?? (inputs.some((i) => i.key === key) || data.some((d) => d.key === key) ? undefined : lists.flatMap((l) => l.fields).find((f) => f.key === bare && f.kind === 'choice')?.options);
   };
   const formula = (source: unknown, where: string, row?: List): string => {
     // "scelta.nome": un dato è un valore solo, non una riga.
-    const text = asText(source).replace(/^=\s*/, '').replace(/^\{+([^{}]*)\}+$/, '$1').replace(/\b(\w+\.\w+)\[([^\][]+)\]/g, 'nth($1, ($2) + 1)').replace(/\b(\w+)\.([a-z]\w*)\b/g, (whole, head: string) => (data.some((d) => d.key === head) || inputs.some((i) => i.key === head) ? head : whole));
+    const text = asText(source).replace(/^=\s*/, '').replace(/^\{+([^{}]*)\}+$/, '$1').replace(/([=!]=)=?\s*(?:null|undefined)\b/g, "$1 ''").replace(/\b(\w+\.\w+)\[([^\][]+)\]/g, 'nth($1, ($2) + 1)').replace(/\b(\w+)\.([a-z]\w*)\b/g, (whole, head: string) => (data.some((d) => d.key === head) || inputs.some((i) => i.key === head) ? head : whole));
     if (!text) return '0';
     try {
       const { names: used, pairs } = parse(text);
@@ -353,10 +537,26 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
     }
     return text;
   };
+  /** Per le parti di cui si può fare a meno: se la formula è sbagliata non c'è valore, e nessuna segnalazione. */
+  const attempt = <V,>(make: () => V): V | undefined => {
+    const before = problems.length;
+    const made = make();
+    if (problems.length === before) return made;
+    problems.length = before;
+    return undefined;
+  };
+  /** "8 giri", oppure un nome che non c'è: vale il numero scritto, o il campo in cui si scelgono i giri. */
+  const someRounds = (v: unknown): string => {
+    if (/[()*\/+<>=]/.test(asText(v))) return formula(v, 'Timer rounds');
+    const written = /\d+/.exec(asText(v))?.[0];
+    const chosen = inputs.find((i) => ['number', 'slider'].includes(i.kind) && /round|\bgir[oi]|ripetizion|cicl|cycle|\bserie|\breps?\b|\bsets?\b/i.test(`${i.key.replace(/_/g, ' ')} ${i.label}`))?.key;
+    if (!written && !chosen) doubts.push(`Timer rounds: "${asText(v)}" does not exist. Write the number of rounds, or the key of a number input.`);
+    return written ?? chosen ?? '5';
+  };
   /** Nei valori da assegnare una parola sola che non è un nome conosciuto è un testo senza apici. */
   const valueFor = (v: unknown, row?: List): string => {
     const t = unquoted(v);
-    if (t === '') return "''";
+    if (t === '' || /^(null|undefined)$/i.test(t)) return "''";
     if (clocks.has(t)) return `if(${t} == '', time(), ${t})`;
     const word = /^[^'"()+*/<>=,{}]+$/.test(t) && !/^[\d.\s-]+$/.test(t) && !/^(not|true|false)\b/i.test(t);
     const isName = [...names, ...rowNames, ...(row?.fields.map((f) => f.key) ?? [])].some((k) => t.toLowerCase().split(/[^\w.]+/).some((w) => w.split('.')[0] === k.toLowerCase()));
@@ -391,6 +591,11 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
   const best: string[] = [];
   const out = (entry: Raw): string => { const key = `_v${show.length}`; show.push({ key, ...entry }); return key; };
 
+  /** "parcheggi.posizione" sono tutte le posizioni: sulla mappa va l'ultima salvata. */
+  const onePlace = (v: unknown, row?: List): string => {
+    const [head, field] = unquoted(v).split('.');
+    return !row && field && /^\w+$/.test(field) && lists.some((l) => l.key.toLowerCase() === head.toLowerCase()) ? `last(${head}.${field})` : asText(v);
+  };
   const effects = (v: unknown, where: string, row?: List): Raw[] => effectsIn(v).flatMap((e): Raw[] => {
     const act = asText(e.act);
     const t = (k: string) => template(e[k], where, row);
@@ -418,7 +623,8 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
       }
       case 'clear': if (!list) { problem(`${where}: "clear" needs "list", the key of a collection.`); return []; } return [{ act, list: list.key, ...when }];
       case 'sound': {
-        const sound = asText(e.sound) || 'beep';
+        const asked = asText(e.sound) || 'beep';
+        const sound = SOUND_NAMES.includes(asked.toLowerCase()) ? asked : (LIKE_SOUNDS.find(([like]) => like.test(asked))?.[1] ?? asked);
         const fixed = !sound.includes('{');
         const verse = VERSES.find(([names]) => names.test(sound));
         if (verse) return [{ act: 'say', text: [verse[opts.language === 'it' ? 1 : 2]], ...when }];
@@ -430,7 +636,7 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
       case 'say': case 'share': case 'copy': return [{ act, text: t('text'), ...when }];
       case 'notify': permissions.add('notifications'); return [{ act, title: t('title'), text: t('text'), after: formula((/\b24\s*\*\s*60\s*\)*\s*$/.test(asText(e.after)) && !/60\s*\*\s*24|3600/.test(asText(e.after)) ? `(${asText(e.after)}) * 60` : asText(e.after)) || '1', where, row), ...(asText(e.times) ? { times: formula(asText(e.times), where, row) } : {}), ...when }];
       case 'open': permissions.add('linking'); return [{ act, url: t('url'), ...when }];
-      case 'map': permissions.add('linking'); return [{ act, place: formula(asText(e.place), where, row), ...when }];
+      case 'map': permissions.add('linking'); return [{ act, place: formula(onePlace(e.place, row), where, row), ...when }];
       case 'call': permissions.add('linking'); return [{ act, number: t('number'), ...when }];
       case 'sms': permissions.add('linking'); return [{ act, number: t('number'), text: t('text'), ...when }];
       case 'email': permissions.add('linking'); return [{ act, to: t('to'), subject: t('subject'), text: t('text'), ...when }];
@@ -490,7 +696,8 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
     const p = c.p;
     const where = `Collection "${c.key}"`;
     for (const f of c.fields) if (f.formula) f.formula = formula(f.formula, `${where}, field "${f.key}"`, c);
-    if (c.sort) c.sort = formula(c.sort, `${where}, sort_by`, c);
+    // Un ordine sbagliato non vale un'app rifatta: resta quello di inserimento.
+    if (c.sort) c.sort = attempt(() => formula(c.sort, `${where}, sort_by`, c));
     if (c.where) c.where = formula(c.where, `${where}, only_if`, c);
     const title = asText(raw.title);
     const form = c.fields.filter((f) => f.kind !== 'formula').flatMap((f): UiNode[] => {
@@ -550,7 +757,7 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
         const presets = asList(i.presets).map((x) => ({ label: asText(x.label), seconds: clamp(x.seconds, 1, 360000, 0) })).filter((x) => x.label && x.seconds);
         const phases = asList(i.phases).map((x) => ({ name: asText(x.name), seconds: formula(x.seconds, 'Timer phase') }));
         if (!presets.length && !phases.length) problem('The timer needs "phases" (each with name and seconds) or "presets" (each with label and seconds).');
-        engine({ presets, phases, rounds: formula(asText(i.rounds) || '1', 'Timer rounds'), sound: 'beep', do: effects(i.do, 'Timer end') });
+        engine({ presets, phases, rounds: attempt(() => formula(asText(i.rounds) || '1', 'Timer rounds')) ?? someRounds(i.rounds), sound: 'beep', do: effects(i.do, 'Timer end') });
         return [...label, { type: 'card', components: [
           ...(presets.length ? [{ type: 'select', id: uid('i'), bind: `${p}preset`, options: presets.map((x, at) => ({ label: x.label, value: String(at) })), action: `reset${n}` } as UiNode] : []),
           text(`{{${p}name}}`, 'subtitle', { layout: { textAlign: 'center' } }),
@@ -738,6 +945,9 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
   // Un dato mostrato che nulla può cambiare: l'app sembrerebbe ferma.
   const shownText = JSON.stringify([show, charts, buttons, every, engines, lists.map((l) => [l.fields, l.buttons, l.sort, l.where])]);
   for (const d of data) {
+    if (derived.some((x) => x.key === d.key)) continue;
+    // Il conto alla rovescia per una data già scritta (Capodanno) cambia da solo.
+    if (/^\d{4}-\d\d-\d\d/.test(String(d.value)) && Date.parse(String(d.value).slice(0, 10)) > Date.now()) continue;
     const changes = everyEffect.some((e) => keyOf(e.key).toLowerCase() === d.key.toLowerCase() && !(e.act === 'set' && unquoted(e.to).replace(/^['"]|['"]$/g, '') === String(d.value)));
     const main = new RegExp(`"(e|value|when|number)":"[^"]*\\b${d.key}\\b`).test(shownText);
     const onlyReset = everyEffect.some((e) => keyOf(e.key).toLowerCase() === d.key.toLowerCase());
@@ -754,9 +964,11 @@ export function compileSpec(raw: unknown, opts: { language?: string; salvage?: b
   ];
   const { how: _how, ...words } = T;
   const app = { name, t: words, derived, data, inputs: inputs.map(({ key, kind, value }) => ({ key, kind, value })), lists, show, charts, buttons, every, engines, best, onOpen };
+  const lost = dropped.map((i): Lost => ({ at: asText(i.at), name: nameOf(i) }));
   return {
     ok: true,
     doubts,
+    ...(lost.length > 0 ? { dropped: lost } : {}),
     module: {
       manifest: manifest([...permissions]),
       ui: { type: 'screen', title: name, onFocus: 'load', gap: 14, theme: themeFrom(color), components },

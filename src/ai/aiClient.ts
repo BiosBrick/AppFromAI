@@ -5,7 +5,7 @@ import { EMPTY_CANVAS, validateGeneratedModule } from '../modules/moduleValidato
 import type { GeneratedModulePayload } from '../types/generatedModule';
 import { gameModeOf, isGameRequest, type GameMode } from './appSchema';
 import { buildCreatePrompt, buildRefinePrompt, buildRepairPrompt, buildSystemPrompt } from './modulePrompt';
-import { compileSpec, specOf } from '../blocks/compile';
+import { compileSpec, specOf, withoutPieces, type Lost } from '../blocks/compile';
 import { missingFrom, withRealSensors, withRightGame } from '../blocks/intent';
 import { specCreatePrompt, specRefinePrompt, specRepairPrompt, specSchema, specSystemPrompt } from '../blocks/spec';
 import { parseModelJson, readBlueprint, readSpecBlueprint, type Blueprint } from './parseResponse';
@@ -19,6 +19,8 @@ export type GenerationProgress = {
   phase: GenerationPhase;
   /** 1 al primo tentativo, poi una per ogni correzione automatica. */
   attempt: number;
+  /** Un'app che funziona c'è già: questo tentativo prova solo a migliorarla. */
+  improving?: boolean;
   blueprint: Blueprint;
 };
 
@@ -79,8 +81,18 @@ async function generateFromSpec(request: string, opts: GenerateOptions): Promise
   /** App che funziona ma con qualche dubbio: resta valida se le correzioni non ne danno una migliore. */
   let usable: GenerateResult | undefined;
   let fewest = 0;
+  /** L'app in mano ha perso qualche pezzo sbagliato: è un ripiego, l'errore resta da correggere. */
+  let patched: { spec: unknown; dropped: Lost[] } | undefined;
+  const deliver = async (): Promise<GenerateResult | undefined> => {
+    if (!usable?.ok || !patched) return usable;
+    const unmet = opts.points?.length ? await missingPoints(opts.points, withoutPieces(patched.spec, patched.dropped), opts) : [];
+    const missing = [...new Set([...patched.dropped.flatMap((d) => d.name ?? []), ...unmet])];
+    return { ...usable, ...(missing.length > 0 ? { missing } : {}) };
+  };
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const report = (phase: GenerationPhase) => opts.onProgress?.({ phase, attempt, blueprint });
+    // Con un'app che funziona già in mano si prova a migliorarla una volta sola, poi si consegna la migliore.
+    const improving = usable !== undefined && !patched;
+    const report = (phase: GenerationPhase) => opts.onProgress?.({ phase, attempt, blueprint, improving });
     report(attempt === 1 ? 'thinking' : 'repairing');
     let lastReport = 0;
     let problem: string;
@@ -96,9 +108,11 @@ async function generateFromSpec(request: string, opts: GenerateOptions): Promise
           report(attempt > 1 ? 'repairing' : next.name ? 'designing' : 'thinking');
         },
       });
-      const reply = withRealSensors(parseModelJson(text) as { possible?: boolean });
+      const reply = withRealSensors(parseModelJson(text) as { possible?: boolean; sections?: unknown });
+      // Chiusa a metà del piano: non c'è un'app da correggere, si riparte dalla richiesta.
+      if (reply.possible !== false && !Array.isArray(reply.sections)) throw new AiError('truncated', 'Scheda senza sezioni');
       const spec = old ? reply : withRightGame(request, reply);
-      if (spec.possible === false && !old) return undefined;
+      if (spec.possible === false && !old) return deliver();
       blueprint = readSpecBlueprint(text);
       report('testing');
       const built = compileSpec(spec, { language: opts.language });
@@ -113,8 +127,8 @@ async function generateFromSpec(request: string, opts: GenerateOptions): Promise
         if (smoke.ok) {
           const done = { ok: true as const, data: module, attempts: attempt, ...(missing.length > 0 ? { missing } : {}) };
           if (doubts.length === 0) return done;
-          if (!usable || doubts.length < fewest) { usable = done; fewest = doubts.length; }
-          if (attempt === MAX_ATTEMPTS) return usable;
+          if (!usable || patched || doubts.length < fewest) { usable = done; fewest = doubts.length; patched = undefined; }
+          if (improving || attempt === MAX_ATTEMPTS) return usable;
         }
         problem = smoke.ok ? doubts.join('\n- ') : smoke.error;
       } else {
@@ -123,24 +137,30 @@ async function generateFromSpec(request: string, opts: GenerateOptions): Promise
         const ready = saved.ok && !built.ok ? validateGeneratedModule(saved.module) : undefined;
         if (ready?.ok && (await smokeTestModule(ready.module)).ok) {
           const module = opts.base ? { ...ready.module, manifest: { ...ready.module.manifest, id: opts.base.manifest.id } } : ready.module;
-          if (!usable) { usable = { ok: true, data: module, attempts: attempt }; fewest = 99; }
-          // Stesso errore di prima: insistere non serve.
-          if (signature(problem) === signature(lastProblem)) return usable;
+          const dropped = (saved.ok && saved.dropped) || [];
+          if (!usable || (patched && dropped.length < patched.dropped.length)) { usable = { ok: true, data: module, attempts: attempt }; patched = { spec, dropped }; }
         }
       }
+      // Il miglioramento ha rotto qualcosa: resta l'app di prima.
+      if (improving && usable) return usable;
     } catch (e) {
-      if (e instanceof AiError && usable && !opts.signal?.aborted) return usable;
-      if (e instanceof AiError && e.code !== 'truncated') throw e;
-      problem = e instanceof AiError ? 'The reply was too long and got cut off: write a shorter spec.' : `The reply is not valid JSON: ${(e as Error).message}`;
+      if (improving && !opts.signal?.aborted) return usable;
+      if (e instanceof AiError && e.code !== 'truncated') {
+        if (usable && !opts.signal?.aborted) return deliver();
+        throw e;
+      }
+      problem = e instanceof AiError ? 'The reply got cut off before the end: keep "plan" to a few words, without quotation marks, and write a shorter spec.' : `The reply is not valid JSON: ${(e as Error).message}`;
       text = '';
     }
+    // Lo stesso errore due volte: il modello non sa correggerlo, vale l'app senza quel pezzo.
+    if (patched && signature(problem) === signature(lastProblem)) return deliver();
     reportGenAppError('aiClient.spec', new Error(problem), { attempt });
     messages = text && signature(problem) !== signature(lastProblem)
       ? [first, { role: 'assistant', content: text }, { role: 'user', content: specRepairPrompt(problem) }]
       : [{ role: 'user', content: `${first.content}\n\nAvoid these mistakes made in an earlier attempt:\n- ${problem}` }];
     lastProblem = problem;
   }
-  if (usable) return usable;
+  if (usable) return deliver();
   return old ? { ok: false, code: 'invalid', error: lastProblem } : undefined;
 }
 
@@ -173,7 +193,8 @@ async function generateFromCode(request: string, opts: GenerateOptions): Promise
 
   try {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      const report = (phase: GenerationPhase) => opts.onProgress?.({ phase, attempt, blueprint });
+      const improving = usable !== undefined;
+      const report = (phase: GenerationPhase) => opts.onProgress?.({ phase, attempt, blueprint, improving });
       report(attempt === 1 ? 'thinking' : 'repairing');
       let lastReport = 0;
 
@@ -218,7 +239,10 @@ async function generateFromCode(request: string, opts: GenerateOptions): Promise
       if (checked.ok) {
         const { module, warnings } = checked;
         if (warnings.length === 0) return { ok: true, data: module, attempts: attempt };
-        if (!usable || warnings.length <= usable.warnings) usable = { module, warnings: warnings.length, attempt };
+        // Si insiste solo finché i dubbi calano: altrimenti vale la versione migliore già pronta.
+        const better = !usable || warnings.length < usable.warnings;
+        if (better) usable = { module, warnings: warnings.length, attempt };
+        else break;
       }
 
       const previous = problem;

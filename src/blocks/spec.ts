@@ -101,7 +101,7 @@ export function specSystemPrompt(language?: string): string {
   return `You design mobile apps by filling in a spec. A tested engine builds the app from it: you decide what the app contains and its rules, never code. You can invent any app by combining items, formulas and effects.
 
 Reply with ONE JSON object, written compactly on a single line: { "plan", "possible", "name", "icon", "color", "data", "on_open"?, "sections" }.
-- plan: first a checklist: every single thing the request mentions (who, what, how many, when, sounds, limits) and, for each, the item, field or effect that does it. Then the data and the formulas needed. Everything in the checklist must then really be in the sections.
+- plan: under 100 words, without quotation marks or line breaks. First a checklist: every single thing the request mentions (who, what, how many, when, sounds, limits) and, for each, the item, field or effect that does it. Then the data and the formulas needed. Everything in the checklist must then really be in the sections.
 - possible: true whenever the items below can give the user what they asked for, even in a simple form. false if the heart of the app cannot be built with them: live online data (weather, prices, news), controlling doors, cars or other devices, free 3D graphics. Never pretend: no simulated results.
 - data: values that buttons change (counters, scores, the last result). Not needed for inputs and collections. All data is saved automatically.
 - sections: 1 to 5 tabs, each with a title and items, shown from top to bottom.
@@ -171,4 +171,4 @@ export const specCreatePrompt = (request: string): string => {
 export const specRefinePrompt = (spec: unknown, request: string): string =>
   `This is the spec of an existing app:\n${JSON.stringify(spec)}\n\n${todayIs()}Change it as follows:\n${request.trim()}\n\nReturn the complete updated spec. Keep the keys of data, inputs, collections and fields: the user already has data in them.`;
 export const specRepairPrompt = (problem: string): string =>
-  `The engine found these problems in the spec:\n- ${problem}\n\nReturn the complete spec with all of them fixed. In "plan", say how you fix each one.`;
+  `The engine found these problems in the spec:\n- ${problem}\n\nReturn the complete spec with all of them fixed. Keep everything that already works exactly as it is, and do not add anything else. "plan": a few words on what you change, without quotation marks.`;
