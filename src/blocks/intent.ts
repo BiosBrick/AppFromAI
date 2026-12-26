@@ -1,3 +1,5 @@
+import { SOUNDING } from './pieces';
+
 /**
  * Parole della richiesta che indicano un pezzo preciso: il modello riceve il suggerimento prima
  * di scrivere e, se lo ignora, una correzione. Vale più di qualsiasi istruzione generica.
@@ -15,7 +17,7 @@ const CLUES: Clue[] = [
   { words: /\bfoto|photo|fotograf|scatt[oa]|picture/i, effects: ['photo'], fields: ['photo'], use: 'a "photo" field of a collection, or the "photo" effect' },
   { words: /codic[ei] a barre|barcode|qr\b|scansion|scanner|código de barras|code.barres/i, effects: ['scan'], use: 'the "scan" effect, then "add" to store the code in a collection' },
   { words: /\bgps\b|posizion[ei] (gps|attual)|dove (ho|mi|sono)|parchegg|parking|parked|coordinate|\blocation\b|ubicación/i, effects: ['locate'], fields: ['location'], use: 'a "location" field of a collection, or the "locate" effect' },
-  { words: /suon[oia]|verso degli|versi degli|\bsound|music|piano(forte)?\b|tambur|batteria music|xilofono|\bnote music|melodi|sonido|klang/i, effects: ['sound', 'say'], use: 'the "sound" effect, or "say" for noises that are not in its list' },
+  { words: /suon[oia]|verso degli|versi degli|\bsound|music|piano(forte)?\b|tambur|batteria music|xilofono|\bnote music|melodi|sonido|klang/i, effects: ['sound', 'say'], items: SOUNDING, use: 'the "sound" effect, or "say" for noises that are not in its list' },
   { words: /a voce|ad alta voce|\bparla|pronunci|\bspeak|\baloud|text.to.speech|en voz alta/i, effects: ['say'], use: 'the "say" effect' },
   { words: /vibr/i, effects: ['vibrate'], use: 'the "vibrate" effect' },
   { words: /microfono|registrat\w+ (di )?(idee |note |messaggi )?(audio|voc)|registr\w+ (la |un |una )?(audio|voce|vocal)|nota vocale|note vocali|voice (note|memo)/i, effects: ['record'], use: 'two buttons with the "record" effect (on: true, then on: false) and one with "play"' },
@@ -58,9 +60,18 @@ function turnTilt<T>(spec: T): T {
   return { ...spec, sections: sections.map((s) => ({ ...s, items: (s.items ?? []).map((i) => (i.type === 'arcade' ? { ...i, tilt: true } : i)) })) };
 }
 
+function shooting<T>(spec: T): T {
+  const sections = (spec as { sections?: { items?: Record<string, unknown>[] }[] }).sections;
+  if (!Array.isArray(sections)) return spec;
+  const ship = (i: Record<string, unknown>) => (/[🚀🛸✈🛩🚁]/u.test(`${i.good}${i.hero}`) ? (`${i.hero}`.match(/[🚀🛸✈🛩🚁]/u) ? i.hero : '🚀') : i.hero);
+  return { ...spec, sections: sections.map((s) => ({ ...s, items: (s.items ?? []).map((i) => (i.type === 'arcade' && i.kind === 'dodge' ? { ...i, kind: 'shoot', hero: ship(i), bad: i.bad || i.good } : i)) })) };
+}
+
 export function withRightGame<T>(request: string, spec: T): T {
   // "inclinando il telefono": il gioco pronto lo sa già fare, basta chiederglielo.
   if (/inclin|tilt|muovendo il telefono|neig(en|e)\b/i.test(request)) spec = turnTilt(spec);
+  // "Spara agli alieni" con un gioco in cui si schiva: è un altro gioco.
+  if (/\bspar(a|are|o|ando)\b|\bshoot|space invaders|\bdispar(a|ar)\b/i.test(request) && !/schiv|\bevit|scapp|dodg|avoid|escap|esquiv/i.test(request)) spec = shooting(spec);
   const wanted = READY.filter(([words]) => words.test(request));
   const sections = (spec as { sections?: { items?: Record<string, unknown>[] }[] }).sections;
   if (wanted.length !== 1 || !Array.isArray(sections)) return spec;
@@ -88,17 +99,22 @@ export function withRealSensors<T>(spec: T): T {
 
 /** Ciò che la richiesta nomina e la scheda non usa. */
 export function missingFrom(request: string, spec: unknown): string[] {
-  const text = JSON.stringify(spec);
+  // Nel piano il modello ragiona: "non simulo nulla" non è un difetto dell'app.
+  const text = JSON.stringify({ ...(spec as object), plan: undefined });
   const has = (key: string, values: string[] = []) => values.some((v) => new RegExp(`"${key}"\\s*:\\s*"${v}"`).test(text));
   const scores = /punteggi|segnapunti|\bpunti\b|\bscore/i.test(request) && !/dad[oi]|\bdice|casual|random|gioco di fortuna/i.test(request);
   const invented = scores && [...text.matchAll(/"key":"(\w+)","to":"(\w+) \+ random/g)].some((m) => m[1] === m[2]);
   // Aprire davvero un cancello non è possibile: meglio dirlo che fingere.
   const faked = /\b(simula|simulat|simulaz|simulazione|fingi|pretend|fake)\w*/i.test(text) && !/simul|finta|fake|scherz/i.test(request);
+  // Il timer e i giochi hanno i loro suoni, ma non la pioggia, la musica o il verso di un animale.
+  const special = /(suon\w*|rumor\w*|sounds?|noises?)\s+(\S+\s+){0,2}(\S+')?(piogg|mare\b|onde\b|ocean|vento\b|rain|wind\b|sea\b|waves?\b|piano\b)|\b(rain|ocean|wind|sea|waves?)\s+(sound|noise)|\bvers[oi] (d(i|el|ei|ella|ello|elle|egli)\b|dell')|rumore bianco|white noise|\b(con|with|ascolt\w*|play\w*)\s+(\S+\s+)?(music|melodi)|(music|melodi)\S*\s+(di sottofondo|rilassant)|(background|relaxing) music|pianoforte|tambur|xilofono/i.test(request);
   const still = has('type', ['drawing_board']) && !/"pieces":"[^"]/.test(text) && /spost|trascin|pedin|giocator|\bmove|\bdrag/i.test(request);
   return [...(still ? ['The user wants to move things on the board: list them as emojis in "pieces" of drawing_board.'] : []), ...(faked ? ['The app only simulates something. Use the real function of the phone (sensor, sound, notify, map…) instead of a button that simulates it.'] : []), ...(invented ? ['The points come from a real game: never add random points. Let people type them in or use buttons like +1, for each side.'] : []), ...cluesOf(request)
     .filter((c) => !(c.effects?.includes('sensor') && has('type', ['arcade'])))
     // "Lo detto a voce", "registro la voce": è l'utente che parla, non l'app.
     .filter((c) => !(c.use.startsWith('the "say"') && /\b(dett(o|a|are|ando)|registr\w*|dictat\w*|record\w*|not[ae] vocal\w*)\b/i.test(request) && (has('kind', ['audio']) || has('act', ['record']))))
-    .filter((c) => !has('type', c.items) && !has('act', c.effects) && !has('kind', c.fields))
+    // "Il microfono misura il rumore": è un sensore, non una registrazione.
+    .filter((c) => !(c.effects?.includes('record') && has('sensor', ['noise'])))
+    .filter((c) => !(c.items !== SOUNDING || !special ? has('type', c.items) : false) && !has('act', c.effects) && !has('kind', c.fields))
     .map((c) => `The user asked for something that needs ${c.use}, but the app does not have it.`)];
 }

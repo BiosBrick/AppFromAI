@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -80,6 +80,7 @@ export default function ModuleScreen() {
     if (!saved.ok) return;
     setChange('');
     await load();
+    if (next.missing.length > 0) Alert.alert(x.proposal.unmet, next.missing.map((p) => `• ${p}`).join('\n'));
   };
 
   const saveStyle = async (colors: Map<string, string>, texts: Map<string, string>) => {

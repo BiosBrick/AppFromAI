@@ -12,6 +12,8 @@ function num(v) {
   return n === n ? n : 0;
 }
 function isIso(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v); }
+/* "2027-06-16T21:00": per contare i giorni basta la data. */
+function dayOf(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}[T ]\d/.test(v) ? v.slice(0, 10) : v; }
 function dayNumber(v) { const p = String(v).split('-'); return Math.round(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2])) / 86400000); }
 function isoOf(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
 function todayIso() { return isoOf(new Date()); }
@@ -34,7 +36,7 @@ const FN = {
   tan: function (x) { return Math.tan(num(x)); },
   random: function (a, b) { if (a === undefined) return Math.random(); if (b === undefined) { b = a; a = 1; } return Math.floor(num(a) + Math.random() * (num(b) - num(a) + 1)); },
   today: function () { return todayIso(); },
-  days: function (a, b) { if (!isIso(a)) return 0; if (b === undefined) return dayNumber(a) - dayNumber(todayIso()); return isIso(b) ? dayNumber(b) - dayNumber(a) : 0; },
+  days: function (a, b) { a = dayOf(a); b = dayOf(b); if (!isIso(a)) return 0; if (b === undefined) return dayNumber(a) - dayNumber(todayIso()); return isIso(b) ? dayNumber(b) - dayNumber(a) : 0; },
   /* Quanto manca a una data, in ore e minuti oltre ai giorni interi: "12 giorni, 5 ore, 20 minuti". */
   daysleft: function (a) { return Math.floor(Math.max(0, msTo(a)) / 86400000); },
   hoursleft: function (a) { return Math.floor(Math.max(0, msTo(a)) / 3600000) % 24; },
@@ -45,6 +47,13 @@ const FN = {
   adddays: function (a, n) { const d = isIso(a) ? new Date(Number(a.slice(0, 4)), Number(a.slice(5, 7)) - 1, Number(a.slice(8)) + Math.round(num(n))) : new Date(); return isoOf(d); },
   hour: function () { return new Date().getHours(); },
   weekday: function (a) { const d = isIso(a) ? new Date(Number(a.slice(0, 4)), Number(a.slice(5, 7)) - 1, Number(a.slice(8))) : new Date(); return d.getDay() || 7; },
+  year: function (a) { return isIso(a) ? Number(a.slice(0, 4)) : new Date().getFullYear(); },
+  date: function (a, m, d) {
+    if (d !== undefined) return isoOf(new Date(num(a), num(m) - 1, num(d)));
+    if (a === undefined || a === '') return todayIso();
+    const p = /^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/.exec(String(a));
+    return p ? isoOf(new Date(Number(p[3]), Number(p[2]) - 1, Number(p[1]))) : dayOf(a);
+  },
   month: function (a) { return isIso(a) ? Number(a.slice(5, 7)) : new Date().getMonth() + 1; },
   length: function (s) { return String(s === undefined || s === null ? '' : s).length; },
   contains: function (s, x) { return String(s).toLowerCase().indexOf(String(x).toLowerCase()) >= 0; },
@@ -77,7 +86,7 @@ const FN = {
 /* Queste funzioni, applicate a una raccolta, leggono tutte le sue righe: sum(spese.importo, tipo == 'casa'). */
 /* Una data accanto a un testo si legge come 14/02/2026. */
 function joined(v, other) { return v === undefined ? '' : isIso(v) && !isIso(other) && other !== '' ? v.slice(8, 10) + '/' + v.slice(5, 7) + '/' + v.slice(0, 4) : String(v); }
-function msTo(a) { if (!isIso(a)) return 0; const p = a.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]).getTime() - Date.now(); }
+function msTo(a) { const at = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2}))?/.exec(String(a)); return at ? new Date(Number(at[1]), Number(at[2]) - 1, Number(at[3]), Number(at[4] || 0), Number(at[5] || 0)).getTime() - Date.now() : 0; }
 const OVER_ROWS = ['sum', 'avg', 'count', 'min', 'max', 'last', 'first', 'list', 'pick', 'nth'];
 function overRows(name, args, heads) {
   return function (env) {
