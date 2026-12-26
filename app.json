@@ -50,7 +50,8 @@
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.ACTIVITY_RECOGNITION"
       ],
-      "package": "com.afi.appfromai"
+      "package": "com.afi.appfromai",
+      "versionCode": 2
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -90,7 +91,7 @@
         {
           "cameraPermission": "Allow AppFromAi to open the camera for photo modules.",
           "photosPermission": "Allow AppFromAi to use photos selected by enabled modules.",
-          "microphonePermission": false
+          "microphonePermission": "Allow AppFromAi to use the microphone if a module requires it."
         }
       ],
       "./plugins/withCleartextTraffic"

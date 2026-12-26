@@ -68,6 +68,12 @@ Try typing one of these:
 
 ## Get started
 
+### Install the Android app
+
+Download **[AppFromAi-2.0.apk](https://github.com/BiosBrick/AppFromAI/releases/download/v2.0.0/AppFromAi-2.0.apk)** (about 180 MB) on a 64-bit Android phone, open it and allow the installation. It is a test build, not a Play Store release: see the [release notes](https://github.com/BiosBrick/AppFromAI/releases/tag/v2.0.0).
+
+### Or run it from the source
+
 You need [Node.js 20.19.4 or later](https://nodejs.org) and [Expo Go](https://expo.dev/go) on your phone.
 
 ```bash
@@ -86,9 +92,9 @@ Scan the QR code, then choose who creates your apps in **Settings**.
 | **Ollama** | Your own computer, free and private | A model such as `gemma4:e4b-mlx` (Apple Silicon, 9.5 GB) |
 | **OpenAI** | Online | Your API key, or any OpenAI-compatible address |
 | **Claude** | Online | Your API key |
-| **Your phone** 🚧 | On the phone itself: free, private, no connection needed to create apps | Coming soon. Gemma 4 E2B (2.8 GB download, 6 GB of RAM) or E4B (4.6 GB, 8 GB of RAM) |
+| **Your phone** 🧪 | On the phone itself: free, private, no connection needed to create apps | Experimental. The installed Android app, plus Gemma 4 E2B (2.8 GB download, 6 GB of RAM) or E4B (4.6 GB, 8 GB of RAM) |
 
-> 🚧 **AI on the phone is not usable yet.** The settings page, the model downloads and the engine code are already in the app, but the native engine is not included and has not been tested. It will need the installed app: it cannot work in Expo Go.
+> 🧪 **AI on the phone is experimental.** The engine is included in the Android app, but creating apps with it has not been tested on a real phone yet. It may be slow or fail. It does not work in Expo Go. Tell us how it goes in an [issue](https://github.com/BiosBrick/AppFromAI/issues).
 
 <details>
 <summary><b>Set up Ollama step by step</b></summary>
@@ -114,9 +120,9 @@ Scan the QR code, then choose who creates your apps in **Settings**.
 
 | | |
 |---|---|
-| **Android** | Tested on an emulator with Expo Go |
+| **Android** | Tested on an emulator, with Expo Go and with the installed app |
 | **iOS** | Not tested yet. Reports and fixes are welcome |
-| **AI running on the phone itself** | In progress, not usable yet |
+| **AI running on the phone itself** | Experimental, in the installed Android app only |
 
 ## How it works
 
@@ -392,7 +398,7 @@ The easiest first contribution is a recipe: one tested example in `recipes.ts` i
 - [x] **Rich list items** — subtitle, value, icon, checkbox and delete
 
 ### ⚡ Platform power
-- [ ] **AI on the phone**: run Gemma E2B / E4B with no computer. Settings, downloads and engine code are in place; the native engine is not bundled or tested yet
+- [ ] **AI on the phone**: run Gemma E2B / E4B with no computer. Included in the Android app as an experiment; still to be tested on real phones
 - [ ] **Background scheduler** — trigger any module action on a cron schedule while the app is closed; habit reminders, data sync, periodic sensor readings
 - [ ] **SQLite storage** — a real relational database available to modules that need joins, queries, and structured data beyond key-value pairs
 - [ ] **Biometric lock** — protect individual modules with Face ID or fingerprint; one setting, zero code
