@@ -86,6 +86,9 @@ Scan the QR code, then choose who creates your apps in **Settings**.
 | **Ollama** | Your own computer, free and private | A model such as `gemma4:e4b-mlx` (Apple Silicon, 9.5 GB) |
 | **OpenAI** | Online | Your API key, or any OpenAI-compatible address |
 | **Claude** | Online | Your API key |
+| **Your phone** 🚧 | On the phone itself: free, private, no connection needed to create apps | Coming soon. Gemma 4 E2B (2.8 GB download, 6 GB of RAM) or E4B (4.6 GB, 8 GB of RAM) |
+
+> 🚧 **AI on the phone is not usable yet.** The settings page, the model downloads and the engine code are already in the app, but the native engine is not included and has not been tested. It will need the installed app: it cannot work in Expo Go.
 
 <details>
 <summary><b>Set up Ollama step by step</b></summary>
