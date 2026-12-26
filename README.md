@@ -98,7 +98,7 @@ Simple and medium apps work best. Long or unusual requests may need a second mes
 
 ### Android
 
-Download [AppFromAi-2.0.apk](https://github.com/BiosBrick/AppFromAI/releases/download/v2.0.0/AppFromAi-2.0.apk) (about 180 MB) on a 64-bit Android phone, open it and allow the installation. It is a test build, not a Play Store release: see the [release notes](https://github.com/BiosBrick/AppFromAI/releases/tag/v2.0.0).
+Download [AppFromAi-2.0.1.apk](https://github.com/BiosBrick/AppFromAI/releases/download/v2.0.1/AppFromAi-2.0.1.apk) (about 180 MB) on a 64-bit Android phone, open it and allow the installation. It is a test build, not a Play Store release: see the [release notes](https://github.com/BiosBrick/AppFromAI/releases/tag/v2.0.1).
 
 ### From source
 

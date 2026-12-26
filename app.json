@@ -2,7 +2,7 @@
   "expo": {
     "name": "AppFromAi 2.0",
     "slug": "AppFromAI",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "orientation": "portrait",
     "scheme": "appfromai",
     "icon": "./assets/icon.png",
@@ -51,7 +51,7 @@
         "android.permission.ACTIVITY_RECOGNITION"
       ],
       "package": "com.afi.appfromai",
-      "versionCode": 2
+      "versionCode": 3
     },
     "web": {
       "favicon": "./assets/favicon.png"
