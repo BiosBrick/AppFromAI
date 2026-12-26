@@ -15,9 +15,9 @@ and a working app opens on your phone. No code, no app store, no build.
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-4d7f0a?style=flat-square)](./CONTRIBUTING.md)
 
-<a href="docs/media/appfromai-2-demo.mp4"><img src="docs/media/appfromai-2-preview.gif" width="760" alt="A referee app is described, planned, built and used in AppFromAi 2.0" /></a>
+<a href="https://cdn.jsdelivr.net/gh/BiosBrick/AppFromAI@26d74b3/docs/media/appfromai-2-demo.mp4"><img src="docs/media/appfromai-2-preview.gif" width="760" alt="A referee app is described, planned, built and used in AppFromAi 2.0" /></a>
 
-**[▶ Watch the full demo with sound (57 seconds)](docs/media/appfromai-2-demo.mp4)**
+**[▶ Watch the full demo with sound (57 seconds)](https://cdn.jsdelivr.net/gh/BiosBrick/AppFromAI@26d74b3/docs/media/appfromai-2-demo.mp4)**
 
 <sub>Recorded on an Android emulator with Gemma 4 E4B running locally on a Mac. The build step plays at real speed; waiting for the plan is cut. The music is original.</sub>
 
