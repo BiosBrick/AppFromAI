@@ -24,7 +24,7 @@
 
 AppFromAi is an open-source mobile app that creates other apps. You type what you need, the AI proposes a plan, you confirm or correct it, and a working app opens on your phone. There is no code to write and nothing to compile.
 
-It works with a model on your own computer, with OpenAI or with Claude. Running the model on the phone itself is available as an experiment.
+The AI can run on the phone itself, as an experiment, or on an external provider: Ollama on your own computer, and others.
 
 <table align="center">
   <tr>
@@ -126,8 +126,7 @@ Scan the QR code, then choose who creates your apps in **Settings**.
 | Option | Where it runs | What you need |
 |---|---|---|
 | **Ollama** | Your own computer, free and private | A model such as `gemma4:e4b-mlx` (Apple Silicon, 9.5 GB) |
-| **OpenAI** | Online | Your API key, or any OpenAI-compatible address |
-| **Claude** | Online | Your API key |
+| **Other external providers** | Online | Your API key, set in **Settings** |
 | **On the phone** (experimental) | The phone itself, with no connection needed to create apps | Gemma 4 E2B (2.8 GB download, 6 GB of RAM) or Gemma 4 E4B (4.6 GB, 8 GB of RAM) |
 
 Creating apps with the AI on the phone may be slow or fail, and it does not work in Expo Go. Please report your results in an [issue](https://github.com/BiosBrick/AppFromAI/issues).
@@ -160,14 +159,14 @@ Creating apps with the AI on the phone may be slow or fail, and it does not work
 4. **Rehearsal.** The app is used automatically. If something is wrong, the exact cause goes back to the AI.
 5. **Ready.** The app is saved on your phone.
 
-This is the path for local models. OpenAI and Claude, and requests that do not fit the spec, use generated JavaScript, which is checked and tried out before it is saved.
+This is the path for local models. Other external providers, and requests that do not fit the spec, use generated JavaScript, which is checked and tried out before it is saved.
 
 The [architecture guide](./docs/ARCHITECTURE.md) covers the module format, the full list of capabilities, the sandbox and the project structure.
 
 ## Privacy and security
 
 - Your apps and the data you save in them are stored on your phone.
-- With Ollama, requests go only to your computer. With OpenAI or Claude, your request is sent to that service.
+- With Ollama, requests go only to your computer. With any other external provider, your request is sent to that service.
 - When you edit or repair an app, its screens and code and any error message are sent too, but not its saved data.
 - API keys are stored on the device in AsyncStorage, which is **not encrypted**.
 - An app must ask before it uses the camera, microphone, location, sensors or notifications.
@@ -201,4 +200,4 @@ Recipes, translations, fixes and iOS testing are welcome. Changes reach `master`
 
 Released under the [Apache License 2.0](./LICENSE).
 
-<sub>AppFromAi is an independent project, not affiliated with, endorsed by or connected to OpenAI, Anthropic, Google or Ollama. All trademarks belong to their respective owners and are used only to describe compatibility. You are responsible for following the terms of the AI provider you connect.</sub>
+<sub>AppFromAi is an independent project, not affiliated with, endorsed by or connected to any AI provider or model it works with. All trademarks belong to their respective owners and are used only to describe compatibility. You are responsible for following the terms of the AI provider you connect.</sub>
