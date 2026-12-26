@@ -148,7 +148,7 @@ export default function SettingsScreen() {
         <Section title={t.sectionInfo}>
           <View style={s.row}>
             <Text style={s.rowLabel}>{t.appVersionLabel}</Text>
-            <Text style={s.valueText}>{Constants.expoConfig?.version ?? "2.0.0"}</Text>
+            <Text style={s.valueText}>{Constants.expoConfig?.version ?? "2.0.1"}</Text>
           </View>
         </Section>
 
