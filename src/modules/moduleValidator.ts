@@ -8,7 +8,7 @@ import { formatZodError, normalizeGeneratedModuleRaw } from '../ai/normalizeGene
 import { reportGenAppError } from '../debug/genAppDebug';
 import { scanGeneratedCode } from '../security/codeScanner';
 import { finalizeModuleCodeForVm, tryCompileModuleActions } from './moduleRunner';
-import { collectActions, hasWebGameNode, looksLikeWebGameCode, walkUi } from './uiTree';
+import { collectActions, hasWebGameNode, looksLikeWebGameCode, renameAction, walkUi } from './uiTree';
 
 function looksLikeWebGameNetworkCode(code: string): boolean {
   return /\b(fetch|XMLHttpRequest|WebSocket|EventSource)\b|\bnavigator\s*\.\s*sendBeacon\b|\bimportScripts\s*\(/.test(code);
@@ -85,11 +85,61 @@ function parses(code: string): boolean {
 }
 
 /** Preferisce il sorgente originale; le riparazioni testuali servono solo se non è analizzabile. */
+/** Inizio dell'errore di chi disegna una tela di gioco per un'app normale: il client lo usa per vietarla al tentativo dopo. */
+export const EMPTY_CANVAS = 'The ui is a "webGame" canvas';
+
+function syntaxErrorOf(code: string): string {
+  try {
+    new Function(code);
+    return '';
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
 function fixWebGameSource(code: string): string | null {
+  // La tela esiste già: ridichiararla in fondo al codice la rende inutilizzabile in tutto ciò che viene prima.
+  code = code
+    .replace(/^[ \t]*(?:const|let|var)\s+canvas\s*=\s*document\s*\.[^;\n]*;?/gm, '')
+    .replace(/^[ \t]*(?:const|let|var)\s+ctx\s*=\s*canvas\s*\.\s*getContext\([^)]*\)\s*;?/gm, '');
   const plain = code.replace(/^\uFEFF/, '').trim();
   if (parses(plain)) return plain;
   const repaired = finalizeModuleCodeForVm(code);
   return parses(repaired) ? repaired : null;
+}
+
+/** "actionInput": { "peso": "pesoInput" } passa il nome del campo, non quello che contiene: si intende {{pesoInput}}. */
+function fixFieldNamesInInput(ui: UiNode, code: string): void {
+  // state[input.campo] usa davvero il nome: lì va lasciato.
+  if (/state\s*\[/.test(code)) return;
+  const fields = new Set<string>();
+  walkUi(ui, (n) => {
+    if (['input', 'textarea', 'slider', 'select', 'switch'].includes(n.type) && 'bind' in n && n.bind) fields.add(n.bind);
+  });
+  walkUi(ui, (n) => {
+    if (n.type !== 'button' || !n.actionInput) return;
+    for (const [key, value] of Object.entries(n.actionInput)) {
+      if (typeof value === 'string' && fields.has(value) && !code.includes(`'${value}'`) && !code.includes(`"${value}"`)) n.actionInput[key] = `{{${value}}}`;
+    }
+  });
+}
+
+/** Collega UI e codice quando l'abbinamento possibile è uno solo. */
+function connectLooseActions(ui: UiNode, defined: string[]): void {
+  const used = collectActions(ui);
+  const missing = used.filter((a) => !defined.includes(a));
+  const spare = defined.filter((a) => !used.includes(a));
+  if (missing.length === 1 && spare.length === 1) {
+    renameAction(ui, missing[0], spare[0]);
+    return;
+  }
+  const lists: Extract<UiNode, { type: 'list' }>[] = [];
+  walkUi(ui, (n) => { if (n.type === 'list') lists.push(n); });
+  const removers = spare.filter((a) => /^(delete|remove)([A-Z]\w*)?$/.test(a) && !/all$|category|categories/i.test(a));
+  if (lists.length === 1 && !lists[0].deleteAction && removers.length === 1) lists[0].deleteAction = removers[0];
+
+  const loader = spare.filter((a) => /^(load|init|setup|onLoad|onFocus|onStart)([A-Z]\w*)?$/.test(a) || a === 'initialize');
+  if (ui.type === 'screen' && !ui.onFocus && loader.length === 1) ui.onFocus = loader[0];
 }
 
 export type ValidateResult =
@@ -120,9 +170,13 @@ export function validateGeneratedModule(raw: unknown): ValidateResult {
     return { ok: false, error: `Schermate inesistenti in "navigate" o "initialScreen": ${brokenNav.join(', ')}` };
   }
 
+  if (uiHasWebGame && !codeIsWebGame && /module\s*\.\s*exports|\bactions\s*:/.test(parsed.data.code)) {
+    return { ok: false, error: EMPTY_CANVAS + ' but the code defines actions, so the screen would stay empty. This is a normal app: write the ui with texts, buttons, inputs and lists that call those actions.' };
+  }
+
   if (isWebGame) {
     const fixed = fixWebGameSource(parsed.data.code);
-    if (!fixed) return { ok: false, error: 'JavaScript del gioco non valido: codice troncato o parentesi non bilanciate.' };
+    if (!fixed) return { ok: false, error: `The game code is not valid JavaScript (${syntaxErrorOf(parsed.data.code)}). Check for unbalanced braces, stray commas between functions and truncated code. Write plain top-level functions, not an object of methods.` };
     parsed.data.code = fixed;
   }
 
@@ -160,11 +214,13 @@ export function validateGeneratedModule(raw: unknown): ValidateResult {
       });
       return { ok: false, error: compileResult.error };
     }
-    const uiActions = collectActions(parsed.data.ui);
     parsed.data.code = compileResult.source;
+    connectLooseActions(parsed.data.ui, Object.keys(compileResult.actions));
+    fixFieldNamesInInput(parsed.data.ui, compileResult.source);
+    const uiActions = collectActions(parsed.data.ui);
     const missing = uiActions.filter((a) => !(a in compileResult.actions));
     if (missing.length > 0) {
-      const err = `Azioni nell'UI non trovate nel codice: ${missing.join(', ')}. Rigenerare il modulo.`;
+      const err = `The UI calls actions that the code does not define: ${missing.join(', ')}. The code defines: ${Object.keys(compileResult.actions).join(', ')}. Use exactly the same names in both, and define every action the UI calls.`;
       reportGenAppError('moduleValidator.actionMismatch', new Error(err), {
         uiActions,
         compiledActions: Object.keys(compileResult.actions),

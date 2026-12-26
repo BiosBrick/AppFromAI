@@ -1,5 +1,6 @@
 import { Fragment, ReactNode, useEffect, useMemo, useRef, useCallback, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
+import { Accelerometer } from 'expo-sensors';
 import { WebView } from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import {
@@ -37,10 +38,11 @@ import {
 import type { UiLayoutProps, UiNode, UiStyleProps, UiTheme } from '../types/uiNodes';
 import { isVisible } from '../modules/uiTree';
 import { safeIcon } from '../ui/AppIcon';
-import { readableOn } from '../ui/theme';
+import { Press } from '../ui/motion';
+import { gradient, mix, readableOn } from '../ui/theme';
 import {
-  ChartWidget, ListWidget, ProgressWidget, SelectWidget, SliderWidget, StatWidget, SwitchWidget, interpolate,
-} from './widgets';
+  ChartWidget, ListWidget, MirrorWidget, ProgressWidget, SelectWidget, SliderWidget, StatWidget, SwitchWidget,} from './widgets';
+import { interpolate, readPath, resolveInput } from '../modules/template';
 
 export type ResolvedTheme = Required<UiTheme>;
 
@@ -101,7 +103,12 @@ function applyStyle(base: ViewStyle, style?: UiStyleProps): ViewStyle {
   const s: ViewStyle = { ...base };
   if (style.backgroundColor != null) s.backgroundColor = style.backgroundColor;
   if (style.borderRadius != null) s.borderRadius = style.borderRadius;
-  if (style.padding != null) s.padding = style.padding;
+  if (style.padding != null) {
+    s.padding = style.padding;
+    // Il margine laterale di partenza vince su `padding`: va ridotto a mano, ma mai allargato a spese del testo.
+    if (typeof base.paddingHorizontal === 'number') s.paddingHorizontal = Math.min(base.paddingHorizontal, style.padding);
+    if (base.paddingVertical != null) s.paddingVertical = style.padding;
+  }
   if (style.borderColor != null) s.borderColor = style.borderColor;
   if (style.borderWidth != null) s.borderWidth = style.borderWidth;
   if (style.opacity != null) s.opacity = style.opacity;
@@ -130,16 +137,20 @@ export type RenderCtx = {
   webgameCode?: string;
   /** Enables browser-side network APIs for webGame only after app-level permission checks. */
   webGameAllowNetwork?: boolean;
+  /** L'utente ha concesso la fotocamera a quest'app. */
+  cameraAllowed?: boolean;
   /** Ref al WebView per inviare eventi gamepad */
   webViewRef?: React.RefObject<WebView | null>;
   /** Titolo già mostrato nell'intestazione dell'host: evita di ripeterlo. */
   hostTitle?: string;
   /** Errore JavaScript avvenuto dentro il gioco. */
   onGameError?: (message: string) => void;
+  /** Record del gioco, conservato fra un'apertura e l'altra. */
+  gameBest?: { load: () => Promise<number>; save: (best: number) => void };
 };
 
 function getBound(state: Record<string, unknown>, key: string): string {
-  const v = state[key];
+  const v = readPath(state, key);
   if (v == null) return '';
   if (typeof v === 'string') return v;
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
@@ -1007,7 +1018,7 @@ ${networkGuard}
 ${gameKitRuntime}
 
 /* Gamepad bridge: receive button events from React Native */
-function __onMsg(e){try{var d=JSON.parse(e.data);if(d&&d.type==='btn'&&typeof window.__onBtn==='function')window.__onBtn(d.id,d.on);}catch(ex){}}
+function __onMsg(e){try{var d=JSON.parse(e.data);if(d&&d.type==='btn'&&typeof window.__onBtn==='function')window.__onBtn(d.id,d.on);if(d&&d.type==='tilt'&&typeof window.__onTilt==='function')window.__onTilt(d.x,d.y);if(d&&d.type==='best'&&typeof window.__onBest==='function')window.__onBest(d.value);}catch(ex){}}
 document.addEventListener('message',__onMsg);window.addEventListener('message',__onMsg);
 
 </script>
@@ -1055,11 +1066,25 @@ function WebGameNode({
   const allowNetwork = ctx.webGameAllowNetwork === true;
   const html = useMemo(() => buildWebGameHtml(code, gw, gh, allowNetwork), [code, gw, gh, allowNetwork]);
 
+  // I giochi che si guidano inclinando il telefono ricevono l'inclinazione 20 volte al secondo.
+  const wantsTilt = code.includes('"tilt":true');
+  useEffect(() => {
+    if (!wantsTilt) return;
+    let side = 1; // iOS e Android misurano con segni opposti: a schermo in su lo rivela z
+    Accelerometer.setUpdateInterval(50);
+    const sub = Accelerometer.addListener(({ x, y, z }) => {
+      if (Math.abs(z) > 0.15) side = z > 0 ? 1 : -1;
+      webViewRef.current?.postMessage(JSON.stringify({ type: 'tilt', x: -x * side, y: y * side }));
+    });
+    return () => sub.remove();
+  }, [wantsTilt]);
+
   const onMessage = useCallback((event: WebViewMessageEvent) => {
     try {
       const data = JSON.parse(event.nativeEvent.data) as { type: string; patch?: Record<string, unknown>; message?: string };
       if (data.type === 'state' && data.patch) {
-        ctx.setState(data.patch);
+        if (typeof data.patch._best === 'number') ctx.gameBest?.save(data.patch._best);
+        else ctx.setState(data.patch);
       } else if (data.type === 'error') {
         ctx.onGameError?.(String(data.message ?? ''));
       }
@@ -1083,6 +1108,7 @@ function WebGameNode({
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         onMessage={onMessage}
+        onLoadEnd={() => { void ctx.gameBest?.load().then((value) => { if (value > 0) webViewRef.current?.postMessage(JSON.stringify({ type: 'best', value })); }).catch(() => undefined); }}
         androidLayerType="hardware"
         textZoom={100}
         overScrollMode="never"
@@ -1094,13 +1120,27 @@ function WebGameNode({
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Una parola sola non si spezza a metà: si rimpicciolisce per stare nel tasto. */
+function ButtonLabel({ children, style }: { children: string; style: TextStyle }) {
+  const single = !/\s/.test(children.trim());
+  return <Text {...(single ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.55 } : {})} style={[style, { textAlign: 'center', flexShrink: 1 }]}>{children}</Text>;
+}
+
 const TEXT_VARIANTS: Record<string, TextStyle> = {
-  display: { fontSize: 44, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  title: { fontSize: 20, fontWeight: '700' },
+  display: { fontSize: 54, fontWeight: '900', letterSpacing: -2, fontVariant: ['tabular-nums'] },
+  title: { fontSize: 25, lineHeight: 30, fontWeight: '800', letterSpacing: -0.6 },
   subtitle: { fontSize: 16, lineHeight: 23 },
   body: { fontSize: 16, lineHeight: 23 },
-  caption: { fontSize: 13, lineHeight: 18 },
+  caption: { fontSize: 14, lineHeight: 19 },
 };
+
+const pendingRuns = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Mentre si scrive l'action parte una volta sola, appena ci si ferma. */
+function runSoon(action: string, ctx: RenderCtx) {
+  clearTimeout(pendingRuns.get(action));
+  pendingRuns.set(action, setTimeout(() => { pendingRuns.delete(action); void ctx.onButton(action, {}); }, 180));
+}
 
 export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): ReactNode {
   const key = `${keyPrefix}-${'id' in node && node.id ? node.id : node.type}`;
@@ -1123,7 +1163,7 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
           ]}
         >
           {node.title && node.title.trim() !== ctx.hostTitle?.trim() ? (
-            <Text accessibilityRole="header" style={{ fontSize: 24, fontWeight: '800', color: t.text, marginBottom: 2 }}>
+            <Text accessibilityRole="header" style={{ fontSize: 34, lineHeight: 38, fontWeight: '900', letterSpacing: -1.2, color: t.text, marginBottom: 2 }}>
               {node.title}
             </Text>
           ) : null}
@@ -1133,13 +1173,18 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
 
     case 'text': {
       const content = node.bind != null ? getBound(ctx.state, node.bind) : interpolate(node.text ?? '', ctx.state);
-      if (!content && node.bind) return null;
+
+      // I numeri grandi restano su una riga e si rimpiccioliscono: così i tasti sotto non si spostano mentre si scrive.
+      const number = node.variant === 'display' && !/[A-Za-zÀ-ÿ]{2,}/.test(content);
+
       return (
         <Text
           key={key}
-          style={applyTextStyle({ color: t.text, ...TEXT_VARIANTS[node.variant ?? 'body'], ...(node.variant === 'caption' || node.variant === 'subtitle' ? { color: t.muted } : {}), ...layoutToTextStyle(node.layout) }, node.style)}
+          {...(number ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.35 } : {})}
+          style={applyTextStyle({ color: t.text, ...(number ? { minHeight: 66 } : {}), ...TEXT_VARIANTS[node.variant ?? 'body'], ...(node.variant === 'caption' || node.variant === 'subtitle' ? { color: t.muted } : {}), ...layoutToTextStyle(node.layout) }, node.style)}
         >
-          {content}
+          {/* Un testo vuoto tiene il suo posto: altrimenti i tasti sotto si sposterebbero quando compare. */}
+          {content || ' '}
         </Text>
       );
     }
@@ -1153,14 +1198,14 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
               {
                 borderWidth: 1,
                 borderColor: t.border,
-                borderRadius: 10,
-                paddingHorizontal: 14,
-                paddingVertical: 12,
+                borderRadius: 18,
+                paddingHorizontal: 18,
+                paddingVertical: 16,
                 backgroundColor: t.surface,
               },
               node.style
             ),
-            applyTextStyle({ color: t.text, fontSize: 16 }, node.style),
+            applyTextStyle({ color: t.text, fontSize: 17 }, node.style),
             layoutToTextStyle(node.layout),
           ]}
           placeholder={node.placeholder}
@@ -1173,7 +1218,7 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
               : 'default'
           }
           value={getBound(ctx.state, node.bind)}
-          onChangeText={(v) => ctx.setState({ [node.bind]: v })}
+          onChangeText={(v) => { ctx.setState({ [node.bind]: v }); if (node.action) runSoon(node.action, ctx); }}
         />
       );
 
@@ -1186,15 +1231,15 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
               {
                 borderWidth: 1,
                 borderColor: t.border,
-                borderRadius: 10,
-                paddingHorizontal: 14,
-                paddingVertical: 12,
+                borderRadius: 18,
+                paddingHorizontal: 18,
+                paddingVertical: 16,
                 minHeight: 100,
                 backgroundColor: t.surface,
               },
               node.style
             ),
-            applyTextStyle({ color: t.text, fontSize: 16 }, node.style),
+            applyTextStyle({ color: t.text, fontSize: 17 }, node.style),
             layoutToTextStyle(node.layout),
             { textAlignVertical: 'top' },
           ]}
@@ -1202,7 +1247,7 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
           placeholderTextColor={t.muted}
           multiline
           value={getBound(ctx.state, node.bind)}
-          onChangeText={(v) => ctx.setState({ [node.bind]: v })}
+          onChangeText={(v) => { ctx.setState({ [node.bind]: v }); if (node.action) runSoon(node.action, ctx); }}
         />
       );
 
@@ -1213,9 +1258,9 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
 
       const baseBg =
         variant === 'danger'
-          ? '#7f1d1d'
+          ? '#a81e2d'
           : variant === 'secondary'
-          ? t.surface
+          ? mix(t.surface, t.text, 0.09)
           : variant === 'ghost'
           ? 'transparent'
           : t.primary;
@@ -1223,18 +1268,16 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
       const btnStyle = applyStyle(
         {
           backgroundColor: baseBg,
-          paddingVertical: 13,
-          paddingHorizontal: 12,
-          minHeight: 50,
-          borderRadius: 14,
+          paddingVertical: 15,
+          paddingHorizontal: node.layout?.flex != null || node.layout?.flexGrow != null ? 8 : 14,
+          minHeight: 58,
+          borderRadius: 20,
           alignItems: 'center',
           justifyContent: 'center',
           flexDirection: 'row',
           gap: 8,
-          ...(variant === 'secondary'
-            ? { borderWidth: 1, borderColor: t.border }
-            : variant === 'danger'
-            ? { borderWidth: 1, borderColor: '#991b1b' }
+          ...(variant === 'primary' && !node.style?.backgroundColor
+            ? { ...gradient(`linear-gradient(175deg, ${mix(t.primary, '#ffffff', 0.16)}, ${t.primary} 70%)`), boxShadow: `0 8px 22px ${mix(t.primary, t.bg, 0.55)}` }
             : {}),
           ...layoutToViewStyle(node.layout),
         },
@@ -1247,8 +1290,8 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
             variant === 'secondary' ? t.text
             : variant === 'ghost' ? t.primary
             : readableOn(node.style?.backgroundColor ?? baseBg),
-          fontWeight: '700',
-          fontSize: 16,
+          fontWeight: '800',
+          fontSize: 17,
         },
         node.style
       );
@@ -1257,14 +1300,14 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
         if (node.navigate) {
           ctx.onNavigate(node.navigate);
         } else if (actionName) {
-          void ctx.onButton(actionName, node.actionInput ?? {});
+          void ctx.onButton(actionName, resolveInput(node.actionInput, ctx.state));
         }
       };
 
       return (
-        <Pressable
+        <Press
           key={key}
-          style={({ pressed }) => [btnStyle, pressed && { opacity: 0.8 }]}
+          style={btnStyle}
           disabled={busy}
           accessibilityRole="button"
           accessibilityLabel={interpolate(node.text, ctx.state)}
@@ -1278,11 +1321,11 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
                 <Ionicons name={safeIcon(node.icon, 'ellipse')} size={(btnTextStyle.fontSize ?? 16) + 3} color={btnTextStyle.color as string} />
               ) : null}
               {node.text ? (
-                <Text style={[btnTextStyle, { textAlign: 'center', flexShrink: 1 }]}>{interpolate(node.text, ctx.state)}</Text>
+                <ButtonLabel style={btnTextStyle}>{interpolate(node.text, ctx.state)}</ButtonLabel>
               ) : null}
             </Fragment>
           )}
-        </Pressable>
+        </Press>
       );
     }
 
@@ -1344,15 +1387,15 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
               {
                 borderWidth: 1,
                 borderColor: t.border,
-                borderRadius: 14,
-                padding: 14,
+                borderRadius: 28,
+                padding: 18,
                 marginVertical: 4,
                 backgroundColor: t.surface,
               },
               node.style
             ),
             layoutToViewStyle(node.layout),
-            { gap: 10 },
+            { gap: 14 },
           ]}
         >
           {node.components.map((c: UiNode, i: number) => renderNode(c, ctx, `${key}-c-${i}`))}
@@ -1373,7 +1416,7 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
           <View
             key={key}
             style={[
-              { height: node.height ?? 180, borderRadius: 14, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, alignItems: 'center', justifyContent: 'center' },
+              { height: node.height ?? 180, borderRadius: 24, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, alignItems: 'center', justifyContent: 'center' },
               layoutToViewStyle(node.layout),
             ]}
           >
@@ -1386,7 +1429,7 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
           key={key}
           source={{ uri }}
           style={[
-            { height: node.height ?? 180, width: '100%', borderRadius: 10 },
+            { height: node.height ?? 180, width: '100%', borderRadius: 24 },
             layoutToViewStyle(node.layout) as ImageStyle,
           ]}
           resizeMode="cover"
@@ -1408,6 +1451,7 @@ export function renderNode(node: UiNode, ctx: RenderCtx, keyPrefix: string): Rea
       );
     }
 
+    case 'mirror': return <MirrorWidget key={key} allowed={ctx.cameraAllowed === true} style={layoutToViewStyle(node.layout)} />;
     case 'qrScanner':
       return (
         <View key={key} style={[{ borderWidth: 1, borderColor: t.border, borderRadius: 14, padding: 14, gap: 10, marginVertical: 4, backgroundColor: t.surface }, layoutToViewStyle(node.layout)]}>

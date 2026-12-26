@@ -14,6 +14,8 @@ const SHADOWED_GLOBALS = [
   'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'globalThis', 'global', 'window', 'self',
   'process', 'require', 'Function', 'navigator', 'document', 'nativeModuleProxy', '__turboModuleProxy',
   'nativeFabricUIManager', '__fbBatchedBridge', 'expo', 'HermesInternal',
+  // Non può aggiornare lo schermo e resterebbe attivo dopo la chiusura dell'app: esiste il componente timer.
+  'setInterval',
 ];
 
 /** Pulisce il sorgente del modulo prima di compilarlo. */
@@ -204,6 +206,92 @@ function countUnclosedBraces(code: string): number {
   return depth;
 }
 
+/** Toglie gli escape JSON rimasti fuori dalle stringhe: `\\n` tra due istruzioni è un a capo scritto due volte. */
+function unescapeOutsideStrings(code: string): string {
+  let out = '';
+  let quote = '';
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i];
+    const next = code[i + 1];
+    if (c === '\\' && next !== undefined) {
+      if (quote) out += c + next;
+      else out += next === 'n' || next === 'r' ? '\n' : next === 't' ? ' ' : next;
+      i++;
+      continue;
+    }
+    if (quote) {
+      if (c === quote) quote = '';
+    } else if (c === '"' || c === "'" || c === '`') quote = c;
+    out += c;
+  }
+  return out;
+}
+
+/** 'Qual è la capitale dell'Australia?': un apice tra due lettere, dentro una stringa, è un apostrofo. */
+function escapeApostrophes(code: string): string {
+  let out = '';
+  let quote = '';
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i];
+    if (quote && c === '\\') {
+      out += c + (code[++i] ?? '');
+      continue;
+    }
+    // Anche raddoppiato, come si fa in SQL: 'l''ultima'.
+    const end = code[i + 1] === "'" ? i + 1 : i;
+    if (quote === "'" && c === "'" && /[A-Za-zÀ-ÿ]/.test(code[i - 1] ?? '') && /[A-Za-zÀ-ÿ]/.test(code[end + 1] ?? '')) {
+      i = end;
+      out += "\\'";
+      continue;
+    }
+    if (quote) {
+      if (c === quote || (c === '\n' && quote !== '`')) quote = '';
+    } else if (c === '"' || c === "'" || c === '`') quote = c;
+    out += c;
+  }
+  return out;
+}
+
+/** Riscrive la fine del codice (`}};` + `}`) con le chiusure che servono davvero, nell'ordine giusto. */
+function rebuildEnding(code: string): string {
+  const body = code.replace(/[\s;})\]]+$/, '');
+  const open: string[] = [];
+  let quote = '';
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (quote) {
+      if (c === '\\') i++;
+      else if (c === quote || (c === '\n' && quote !== '`')) quote = '';
+    } else if (c === '"' || c === "'" || c === '`') quote = c;
+    else if (c === '{') open.push('}');
+    else if (c === '(') open.push(')');
+    else if (c === '[') open.push(']');
+    else if (c === '}' || c === ')' || c === ']') open.pop();
+  }
+  return quote ? code : `${body}${open.reverse().join('\n')};`;
+}
+
+/** Aggiunge `async` alle funzioni che usano `await` senza dichiararlo. */
+function addMissingAsync(code: string): string {
+  const head = /(\basync\s+)?(\bfunction\b\s*\w*\s*\([^)]*\)\s*\{|(?<![\w.])(?!(?:if|for|while|switch|catch|function)\b)\w+\s*\([^()]*\)\s*\{|\([^()]*\)\s*=>\s*\{)/g;
+  const opens: number[] = [];
+  for (const m of code.matchAll(head)) {
+    if (m[1]) continue;
+    let depth = 0;
+    let end = m.index + m[0].length - 1;
+    for (; end < code.length; end++) {
+      if (code[end] === '{') depth++;
+      else if (code[end] === '}' && --depth === 0) break;
+    }
+    // L'await di una funzione interna già async non riguarda questa.
+    const body = code.slice(m.index + m[0].length, end).replace(/\basync\b[^{]*\{[^{}]*\}/g, '');
+    if (/\bawait\b/.test(body)) opens.push(m.index);
+  }
+  let out = code;
+  for (const at of opens.reverse()) out = `${out.slice(0, at)}async ${out.slice(at)}`;
+  return out;
+}
+
 /** Passaggio finale prima di `new Function`. */
 export function finalizeModuleCodeForVm(code: string): string {
   let s = sanitizeModuleCodeSource(code);
@@ -288,30 +376,29 @@ export function compileModuleActions(codeClean: string): CompiledActions {
     throw new Error(scan.reason);
   }
 
+  // Le funzioni di supporto usano spesso `api` senza riceverlo: vale quello dell'action in corso.
+  let current: MotherApi | undefined;
+  let currentState: Record<string, unknown> = {};
+  const sharedApi = new Proxy({}, { get: (_, key) => current?.[key as keyof MotherApi] });
   const module: { exports?: unknown } = {};
   module.exports = {};
-  let factory: (m: { exports?: unknown }, e: unknown) => void;
+  let factory: (m: { exports?: unknown }, e: unknown, api: unknown) => void;
   try {
     const compiled = new Function(
       'module',
       'exports',
+      'api',
       ...SHADOWED_GLOBALS,
       `return (function(module, exports){\n${codeClean}\n})(module, exports);`
     );
-    factory = (m, e) => compiled(m, e);
+    factory = (m, e, api) => compiled(m, e, api);
   } catch (e) {
     const err = e as Error;
     const msg = err.message || String(e);
-    const hint =
-      /invalid expression|unexpected|virgolette|expected/i.test(msg) || e instanceof SyntaxError
-        ? ' Suggerimento: niente TypeScript nei parametri; virgolette nel `code` devono essere escape nel JSON della risposta. Graffe e parentesi bilanciate.'
-        : '';
-    throw new Error(
-      `JavaScript del modulo non valido (errore in compilazione): ${msg}.${hint}`
-    );
+    throw new Error(describeSyntaxError(msg, codeClean));
   }
   try {
-    factory(module, module.exports);
+    factory(module, module.exports, sharedApi);
   } catch (e) {
     const err = e as Error;
     throw new Error(
@@ -331,6 +418,12 @@ export function compileModuleActions(codeClean: string): CompiledActions {
     if (typeof fn !== 'function') {
       throw new Error(`Action "${key}" non è una funzione`);
     }
+    actions[key] = function (this: unknown, api, input, state) {
+      current = api ?? current;
+      // Chiamata da un'altra action senza parametri: valgono quelli in corso.
+      currentState = state ?? currentState;
+      return fn.call(this, current as MotherApi, input ?? {}, currentState);
+    } as typeof fn;
   }
 
   return actions;
@@ -354,14 +447,47 @@ function formatRuntimeActionError(e: unknown): Error {
 }
 
 /** Come compileModuleActions ma non lancia: per UI (DynamicRenderer). */
-export function tryCompileModuleActions(code: string): CompileModuleResult {
+/** `const x` dichiarata due volte nella stessa funzione: con `var` la seconda riusa la prima, com'era inteso. */
+function mergeDuplicateDeclarations(code: string, message: string): string | undefined {
+  const name = message.match(/Identifier '([\w$]+)'.*already/)?.[1];
+  return name && code.replace(new RegExp(`\\b(?:const|let)(\\s+${name.replace(/\$/g, '\\$&')}\\s*=)`, 'g'), 'var$1');
+}
+
+/** Spiega al modello l'errore di sintassi con le righe coinvolte: il solo messaggio del motore non gli basta. */
+function describeSyntaxError(message: string, code: string): string {
+  const word = message.match(/'([\w$]{2,})'/)?.[1];
+  const lines = word ? code.split('\n').filter((l) => new RegExp(`\\b${word}\\b`).test(l)).slice(0, 3) : [];
+  const where = lines.length > 0 ? ` Look at: ${lines.map((l) => l.trim().slice(0, 140)).join(' | ')}.` : '';
+  const why = /await/.test(message)
+    ? 'Every function that uses await must be async.'
+    : 'Declare helpers and starting values before module.exports, put all the rest inside actions, and end the code with "} };" and nothing after it.';
+  return `The code is not valid JavaScript: ${message}.${where} ${why}`;
+}
+
+/** Codice scritto tutto su una riga: un commento // annullerebbe le istruzioni che lo seguono. */
+function splitInlineComments(code: string): string {
+  const lines = code.split('\n').length;
+  if (!code.includes('//') || code.length / lines < 300) return code;
+  return code.replace(/(^|[\s;{}])\/\/[^\n]*?(?=\s(?:(?:const|let|var)\s+[\w{[][^=\n]*=|await\s+[\w.]+\(|return\s*[{([\w'"][^\n]*;|(?:if|for)\s*\(|async\s+\w+\s*\(|function\s+\w+\s*\(|module\.exports))/g, '$1\n');
+}
+
+export function tryCompileModuleActions(source: string): CompileModuleResult {
+  const code = splitInlineComments(source);
   const candidates = buildModuleCodeCandidates(code);
   const errors: string[] = [];
+  if (/\\[nrt"]/.test(candidates[0])) candidates.push(unescapeOutsideStrings(candidates[0]));
+  // Un codice può avere più difetti insieme: ogni riparazione parte dal risultato di quella prima.
+  for (const repair of [addMissingAsync, escapeApostrophes, rebuildEnding]) {
+    candidates.push(repair(candidates[candidates.length - 1]));
+  }
   for (const candidate of candidates) {
     try {
       return { ok: true, actions: compileModuleActions(candidate), source: candidate };
     } catch (e) {
-      errors.push((e as Error).message);
+      const message = (e as Error).message;
+      errors.push(message);
+      const merged = candidates.length < 16 ? mergeDuplicateDeclarations(candidate, message) : undefined;
+      if (merged && merged !== candidate) candidates.push(merged);
     }
   }
   const base = errors[0] ?? 'Compilazione fallita';
@@ -369,8 +495,8 @@ export function tryCompileModuleActions(code: string): CompileModuleResult {
   const unclosed = countUnclosedBraces(finalized);
   const hint =
     unclosed > 0
-      ? ` (graffe non bilanciate: ${unclosed} aperta/e). Rigenerare il modulo; nel prompt specificare code con module.exports = { actions: { ... } }; ben chiuso.`
-      : ` Rigenerare il modulo con un prompt più preciso.`;
+      ? ` There are ${unclosed} unclosed braces.`
+      : '';
   reportGenAppError('moduleCompile.failed', new Error(base + hint), {
     attempts: candidates.length,
     allMessages: errors,
@@ -448,12 +574,20 @@ export async function runAction(
   });
 
   const run = async () => {
-    // Copia dello stato: un'action che lo muta per errore non deve corrompere quello dell'host.
-    const result = await fn(tracked, input, { ...state });
+    // Copia dello stato: un'action che lo muta non deve toccare quello dell'host.
+    const draft = { ...state };
+    // `this.altra()` e `this.actions.altra()` sono modi comuni di riusare un'altra action.
+    const self = Object.assign({ actions }, actions);
+    // Chi legge input.nome intendendo il campo "nome" lo trova comunque: lo stato fa da riserva.
+    const received = Object.assign(Object.create(state) as Record<string, unknown>, input);
+    const result = await fn.call(self, tracked, received, draft);
     if (result !== undefined && result !== null && (typeof result !== 'object' || Array.isArray(result))) {
       throw new Error('Ogni action deve restituire un oggetto o null/undefined');
     }
-    const obj = (result ?? {}) as Record<string, unknown>;
+    // Molti modelli scrivono `state.x = valore` invece di restituirlo: l'intenzione è chiara, vale lo stesso.
+    const obj: Record<string, unknown> = {};
+    for (const key of Object.keys(draft)) if (draft[key] !== state[key]) obj[key] = draft[key];
+    Object.assign(obj, result);
     assertSerializable(obj);
     return obj;
   };

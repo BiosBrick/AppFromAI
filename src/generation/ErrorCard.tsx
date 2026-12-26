@@ -6,7 +6,7 @@ import { Button } from '../ui/kit';
 import { C, R } from '../ui/theme';
 import type { GenerationError } from './useGeneration';
 
-const FIX_IN_SETTINGS = ['noKey', 'noUrl', 'auth', 'model', 'network'];
+const FIX_IN_SETTINGS = ['noKey', 'noUrl', 'auth', 'model', 'network', 'phoneEngine', 'phoneModel', 'phoneMemory'];
 
 export function ErrorCard({ error, onRetry, onClose }: { error: GenerationError; onRetry?: () => void; onClose: () => void }) {
   const { x } = useI18n();
@@ -30,7 +30,7 @@ export function ErrorCard({ error, onRetry, onClose }: { error: GenerationError;
 }
 
 const s = StyleSheet.create({
-  card: { backgroundColor: C.errorSoft, borderRadius: R.md, padding: 16, gap: 12 },
-  message: { color: '#ffd9d9', fontSize: 15, lineHeight: 22 },
-  detail: { color: '#d99a9f', fontSize: 13, lineHeight: 18 },
+  card: { backgroundColor: C.errorSoft, borderRadius: R.lg, padding: 20, gap: 14 },
+  message: { color: '#ffd9d9', fontSize: 17, lineHeight: 24, fontWeight: '600' },
+  detail: { color: '#e8b0b4', fontSize: 14, lineHeight: 20 },
 });

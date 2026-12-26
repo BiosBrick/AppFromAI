@@ -1,3 +1,4 @@
+import type { Limit } from '../ai/proposal';
 import type { AiErrorCode } from '../ai/transport';
 import type { GenerationPhase } from '../ai/aiClient';
 import type { MotherPermission } from '../types/generatedModule';
@@ -16,6 +17,20 @@ export type ExtraStrings = {
   setupTitle: string;
   setupBody: string;
   setupAction: string;
+  who: {
+    question: string; phone: string; phoneHint: string; remote: string; remoteHint: string; onlyPhone: string; pickModel: string; pickRemote: string;
+    about: Record<'ollama' | 'openai' | 'claude', string>;
+    inUse: string; ready: string; todo: string; notAvailable: string; homePhone: string;
+    status: Record<'ready' | 'paused' | 'choose' | 'other', (name: string) => string> & Record<'unsupported' | 'missing' | 'setup', string> & { loading: (name: string, percent: number) => string };
+  };
+  phone: {
+    download: string; resume: string; pause: string; keepOpen: string; remove: string; note: string; removeBody: string;
+    about: Record<'e2b' | 'e4b', string>; needs: (size: string, ramGb: number) => string; removeTitle: (name: string) => string;
+  };
+  proposal: {
+    reading: string; title: (name: string) => string; hint: string; impossible: string; ideas: string; more: string; placeholder: string; update: string; confirm: string; unmet: string;
+    limits: Record<Limit, string>;
+  };
   phases: Record<Exclude<GenerationPhase, 'repairing'>, string>;
   repairing: (attempt: number) => string;
   longWait: string;
@@ -29,7 +44,6 @@ export type ExtraStrings = {
   paste: string;
   pasteEmpty: string;
   pasteInvalid: string;
-  holdHint: string;
   open: string;
   rename: string;
   save: string;
@@ -64,7 +78,6 @@ export type ExtraStrings = {
   testOk: (n: number) => string;
   modelMissing: string;
   pickModel: string;
-  notSet: string;
   ollamaUrlHint: string;
   openAiUrlHint: string;
 };
@@ -85,8 +98,29 @@ const it: ExtraStrings = {
   ready: 'Pronte da usare',
   readyHint: 'Si aprono subito, senza AI. Poi puoi modificarle.',
   setupTitle: 'Collega un’AI per creare le tue app',
-  setupBody: 'Claude, OpenAI o un modello sul tuo computer.',
+  setupBody: "Il telefono stesso, il tuo computer, OpenAI o Claude.",
   setupAction: 'Collega',
+  who: {
+    question: "Chi crea le tue app?", phone: "Questo telefono", phoneHint: "Gratis e privato. Dopo aver scaricato il modello non serve internet.", remote: "Un’AI esterna", remoteHint: "Il tuo computer, OpenAI o Claude. Serve la connessione.",
+    onlyPhone: "Con il telefono attivo, Ollama, OpenAI e Claude sono spenti.", pickModel: "Scegli il modello", pickRemote: "Scegli quale usare",
+    about: { ollama: "Un modello sul tuo computer, gratis", openai: "Online, con la tua chiave", claude: "Online, con la tua chiave" },
+    inUse: "In uso", ready: "Configurata", todo: "Da configurare", notAvailable: "Non disponibile", homePhone: "Il modello sul telefono non è pronto",
+    status: {
+      ready: (n) => `Tutto pronto: le app le crea ${n}.`, paused: (n) => `${n} è scaricato solo in parte: tocca «Riprendi».`, choose: (n) => `${n} è già scaricato: tocca «Usa».`, other: (n) => `${n} è già configurata: aprila dall’elenco e tocca «Usa».`,
+      loading: (n, p) => `Sto scaricando ${n}: ${p}%.`,
+      unsupported: "Questa versione dell’app non può usare il telefono: scegli un’AI esterna.", missing: "Manca il modello: scaricane uno.", setup: "Manca un passaggio: apri un’AI dall’elenco qui sotto e configurala.",
+    },
+  },
+  phone: {
+    download: "Scarica", resume: "Riprendi", pause: "Pausa", keepOpen: "Tieni aperta l’app. Meglio usare il Wi-Fi.", remove: "Elimina", note: "Sul telefono creare un’app può richiedere diversi minuti, soprattutto la prima volta. Modelli di Google con licenza Apache 2.0, scaricati da Hugging Face.", removeBody: "Libera lo spazio. Per usarlo di nuovo andrà scaricato da capo.",
+    about: { e2b: "Più leggero e veloce. Va bene per app semplici.", e4b: "Capisce meglio le richieste, ma è più lento e chiede un telefono potente." },
+    needs: (size, ram) => `Pesa ${size}; consigliati almeno ${ram} GB di memoria (RAM).`,
+    removeTitle: (name) => `Eliminare ${name}?`,
+  },
+  proposal: {
+    reading: "Leggo la tua richiesta…", title: (name) => `Farò così: ${name}`, hint: "Tocca un punto per toglierlo.", impossible: "Questo non lo posso fare", ideas: "Vuoi anche…", more: "Corrisponde, o vuoi cambiare qualcosa?", placeholder: "Per esempio: aggiungi una foto, togli il suono…", update: "Aggiorna la proposta", confirm: "Sì, creala", unmet: "L’app è pronta, ma controlla",
+    limits: { live_internet_data: "servono dati da internet in tempo reale", controls_other_devices: "un’app non può comandare altri dispositivi", reads_other_apps: "non posso leggere le altre app", recognises_photo_content: "non posso riconoscere cosa c’è in una foto", draws_over_live_camera: "non posso disegnare sopra la fotocamera", '3d_graphics': "la grafica 3D non è disponibile" },
+  },
   phases: { thinking: 'Capisco cosa serve', designing: 'Disegno le schermate', coding: 'Scrivo la logica', testing: 'Provo ogni pulsante' },
   repairing: (n) => `Il collaudo ha trovato un errore: lo correggo (tentativo ${n} di 3)`,
   longWait: 'Tieni aperta l’app finché non ha finito.',
@@ -96,6 +130,8 @@ const it: ExtraStrings = {
   retry: 'Riprova',
   errors: {
     noKey: 'Manca la chiave API. Aggiungila nelle impostazioni.',
+    phoneDownload: "Scaricamento interrotto. Controlla la connessione e riprova.",
+    phoneEngine: "Questa versione dell’app non può usare modelli sul telefono: serve l’app installata, non Expo Go.", phoneModel: "Il modello non è scaricato. Scaricalo dalle impostazioni.", phoneMemory: "Il telefono non riesce a caricare il modello. Chiudi le altre app o prova quello più leggero.", phoneSpace: "Non c’è abbastanza spazio libero sul telefono.", phoneFile: "Il file scaricato non è completo. Riprova.",
     noUrl: 'L’indirizzo del server non è valido. Deve iniziare con http:// o https://.',
     auth: 'La chiave API non è valida o non ha i permessi. Controllala nelle impostazioni.',
     credit: 'Il credito del tuo account AI è esaurito. Ricaricalo dal sito del provider.',
@@ -114,9 +150,8 @@ const it: ExtraStrings = {
   emptyBody: 'Crea la prima con una frase, oppure parti da una di quelle pronte.',
   goCreate: 'Crea un’app',
   paste: 'Incolla app',
-  pasteEmpty: 'Gli appunti sono vuoti. Copia prima il codice di un’app condivisa da AppFromAI.',
+  pasteEmpty: 'Gli appunti sono vuoti. Copia prima il codice di un’app condivisa da AppFromAi.',
   pasteInvalid: 'Il testo copiato non è un’app valida.',
-  holdHint: 'Tieni premuta un’app per rinominarla, condividerla o eliminarla.',
   open: 'Apri', rename: 'Rinomina', save: 'Salva', share: 'Condividi', remove: 'Elimina',
   edit: 'Modifica',
   editTitle: 'Cosa vuoi cambiare?',
@@ -147,7 +182,6 @@ const it: ExtraStrings = {
   testOk: (n) => (n === 1 ? 'Funziona. 1 modello disponibile.' : `Funziona. ${n} modelli disponibili.`),
   modelMissing: 'La connessione funziona, ma il modello scelto non è nell’elenco. Scegline uno qui sotto.',
   pickModel: 'Modelli disponibili',
-  notSet: 'Da configurare',
   ollamaUrlHint: 'Usa l’IP del computer, ad esempio http://192.168.1.20:11434, e avvia Ollama con OLLAMA_HOST=0.0.0.0. Dall’emulatore Android: http://10.0.2.2:11434.',
   openAiUrlHint: 'Va bene qualsiasi servizio compatibile con OpenAI.',
 };
@@ -168,8 +202,29 @@ const en: ExtraStrings = {
   ready: 'Ready to use',
   readyHint: 'They open right away, no AI needed. You can change them later.',
   setupTitle: 'Connect an AI to create your own apps',
-  setupBody: 'Claude, OpenAI or a model on your computer.',
+  setupBody: "The phone itself, your computer, OpenAI or Claude.",
   setupAction: 'Connect',
+  who: {
+    question: "Who creates your apps?", phone: "This phone", phoneHint: "Free and private. Once the model is downloaded, no internet is needed.", remote: "An external AI", remoteHint: "Your computer, OpenAI or Claude. Needs a connection.",
+    onlyPhone: "While the phone is active, Ollama, OpenAI and Claude are off.", pickModel: "Choose the model", pickRemote: "Choose which one to use",
+    about: { ollama: "A model on your computer, free", openai: "Online, with your key", claude: "Online, with your key" },
+    inUse: "In use", ready: "Set up", todo: "Not set up", notAvailable: "Not available", homePhone: "The model on the phone is not ready",
+    status: {
+      ready: (n) => `All set: your apps are created by ${n}.`, paused: (n) => `${n} is only partly downloaded: tap “Resume”.`, choose: (n) => `${n} is already downloaded: tap “Use”.`, other: (n) => `${n} is already set up: open it from the list and tap “Use”.`,
+      loading: (n, p) => `Downloading ${n}: ${p}%.`,
+      unsupported: "This version of the app cannot use the phone: choose an external AI.", missing: "No model yet: download one.", setup: "One step left: open an AI from the list below and set it up.",
+    },
+  },
+  phone: {
+    download: "Download", resume: "Resume", pause: "Pause", keepOpen: "Keep the app open. Wi-Fi is recommended.", remove: "Delete", note: "Creating an app on the phone can take several minutes, especially the first time. Models by Google, Apache 2.0 licence, downloaded from Hugging Face.", removeBody: "This frees up space. To use it again you will have to download it again.",
+    about: { e2b: "Lighter and faster. Good for simple apps.", e4b: "Understands requests better, but is slower and needs a powerful phone." },
+    needs: (size, ram) => `Size ${size}; at least ${ram} GB of memory (RAM) recommended.`,
+    removeTitle: (name) => `Delete ${name}?`,
+  },
+  proposal: {
+    reading: "Reading your request…", title: (name) => `Here is my plan: ${name}`, hint: "Tap a point to remove it.", impossible: "I cannot do this", ideas: "Would you also like…", more: "Is this right, or would you change something?", placeholder: "For example: add a photo, remove the sound…", update: "Update the plan", confirm: "Yes, create it", unmet: "The app is ready, but please check",
+    limits: { live_internet_data: "it needs live data from the internet", controls_other_devices: "an app cannot control other devices", reads_other_apps: "I cannot read other apps", recognises_photo_content: "I cannot recognise what is in a photo", draws_over_live_camera: "I cannot draw over the live camera", '3d_graphics': "3D graphics are not available" },
+  },
   phases: { thinking: 'Working out what you need', designing: 'Designing the screens', coding: 'Writing the logic', testing: 'Trying every button' },
   repairing: (n) => `Testing found an error: fixing it (attempt ${n} of 3)`,
   longWait: 'Keep the app open until it is done.',
@@ -179,6 +234,8 @@ const en: ExtraStrings = {
   retry: 'Try again',
   errors: {
     noKey: 'The API key is missing. Add it in settings.',
+    phoneDownload: "Download interrupted. Check your connection and try again.",
+    phoneEngine: "This version of the app cannot run models on the phone: you need the installed app, not Expo Go.", phoneModel: "The model is not downloaded. Download it from the settings.", phoneMemory: "The phone cannot load the model. Close other apps or try the lighter one.", phoneSpace: "There is not enough free space on the phone.", phoneFile: "The downloaded file is not complete. Try again.",
     noUrl: 'The server address is not valid. It must start with http:// or https://.',
     auth: 'The API key is invalid or lacks permission. Check it in settings.',
     credit: 'Your AI account has run out of credit. Top it up on the provider’s site.',
@@ -197,9 +254,8 @@ const en: ExtraStrings = {
   emptyBody: 'Create your first one with a sentence, or start from a ready-made app.',
   goCreate: 'Create an app',
   paste: 'Paste app',
-  pasteEmpty: 'The clipboard is empty. Copy the code of an app shared from AppFromAI first.',
+  pasteEmpty: 'The clipboard is empty. Copy the code of an app shared from AppFromAi first.',
   pasteInvalid: 'The copied text is not a valid app.',
-  holdHint: 'Press and hold an app to rename, share or delete it.',
   open: 'Open', rename: 'Rename', save: 'Save', share: 'Share', remove: 'Delete',
   edit: 'Edit',
   editTitle: 'What do you want to change?',
@@ -230,7 +286,6 @@ const en: ExtraStrings = {
   testOk: (n) => (n === 1 ? 'It works. 1 model available.' : `It works. ${n} models available.`),
   modelMissing: 'The connection works, but the chosen model is not in the list. Pick one below.',
   pickModel: 'Available models',
-  notSet: 'Not set up',
   ollamaUrlHint: 'Use your computer’s IP, for example http://192.168.1.20:11434, and start Ollama with OLLAMA_HOST=0.0.0.0. From the Android emulator: http://10.0.2.2:11434.',
   openAiUrlHint: 'Any OpenAI-compatible service works.',
 };
@@ -251,8 +306,29 @@ const es: ExtraStrings = {
   ready: 'Listas para usar',
   readyHint: 'Se abren al momento, sin IA. Luego puedes modificarlas.',
   setupTitle: 'Conecta una IA para crear tus apps',
-  setupBody: 'Claude, OpenAI o un modelo en tu ordenador.',
+  setupBody: "El propio teléfono, tu ordenador, OpenAI o Claude.",
   setupAction: 'Conectar',
+  who: {
+    question: "¿Quién crea tus apps?", phone: "Este teléfono", phoneHint: "Gratis y privado. Tras descargar el modelo no hace falta internet.", remote: "Una IA externa", remoteHint: "Tu ordenador, OpenAI o Claude. Necesita conexión.",
+    onlyPhone: "Con el teléfono activo, Ollama, OpenAI y Claude están apagados.", pickModel: "Elige el modelo", pickRemote: "Elige cuál usar",
+    about: { ollama: "Un modelo en tu ordenador, gratis", openai: "En línea, con tu clave", claude: "En línea, con tu clave" },
+    inUse: "En uso", ready: "Configurada", todo: "Sin configurar", notAvailable: "No disponible", homePhone: "El modelo del teléfono no está listo",
+    status: {
+      ready: (n) => `Todo listo: tus apps las crea ${n}.`, paused: (n) => `${n} está descargado solo en parte: toca «Reanudar».`, choose: (n) => `${n} ya está descargado: toca «Usar».`, other: (n) => `${n} ya está configurada: ábrela en la lista y toca «Usar».`,
+      loading: (n, p) => `Descargando ${n}: ${p}%.`,
+      unsupported: "Esta versión de la app no puede usar el teléfono: elige una IA externa.", missing: "Falta el modelo: descarga uno.", setup: "Falta un paso: abre una IA de la lista de abajo y configúrala.",
+    },
+  },
+  phone: {
+    download: "Descargar", resume: "Reanudar", pause: "Pausar", keepOpen: "Mantén la app abierta. Mejor con Wi-Fi.", remove: "Eliminar", note: "Crear una app en el teléfono puede tardar varios minutos, sobre todo la primera vez. Modelos de Google con licencia Apache 2.0, descargados de Hugging Face.", removeBody: "Libera espacio. Para volver a usarlo habrá que descargarlo de nuevo.",
+    about: { e2b: "Más ligero y rápido. Bueno para apps sencillas.", e4b: "Entiende mejor las peticiones, pero es más lento y necesita un teléfono potente." },
+    needs: (size, ram) => `Ocupa ${size}; se recomiendan al menos ${ram} GB de memoria (RAM).`,
+    removeTitle: (name) => `¿Eliminar ${name}?`,
+  },
+  proposal: {
+    reading: "Leo tu petición…", title: (name) => `Lo haré así: ${name}`, hint: "Toca un punto para quitarlo.", impossible: "Esto no lo puedo hacer", ideas: "¿Quieres también…?", more: "¿Es correcto o quieres cambiar algo?", placeholder: "Por ejemplo: añade una foto, quita el sonido…", update: "Actualizar la propuesta", confirm: "Sí, créala", unmet: "La app está lista, pero revisa",
+    limits: { live_internet_data: "necesita datos de internet en tiempo real", controls_other_devices: "una app no puede controlar otros aparatos", reads_other_apps: "no puedo leer otras apps", recognises_photo_content: "no puedo reconocer qué hay en una foto", draws_over_live_camera: "no puedo dibujar sobre la cámara", '3d_graphics': "los gráficos 3D no están disponibles" },
+  },
   phases: { thinking: 'Entiendo lo que necesitas', designing: 'Diseño las pantallas', coding: 'Escribo la lógica', testing: 'Pruebo cada botón' },
   repairing: (n) => `La prueba encontró un error: lo corrijo (intento ${n} de 3)`,
   longWait: 'Mantén la app abierta hasta que termine.',
@@ -262,6 +338,8 @@ const es: ExtraStrings = {
   retry: 'Reintentar',
   errors: {
     noKey: 'Falta la clave API. Añádela en los ajustes.',
+    phoneDownload: "Descarga interrumpida. Comprueba la conexión e inténtalo de nuevo.",
+    phoneEngine: "Esta versión de la app no puede usar modelos en el teléfono: hace falta la app instalada, no Expo Go.", phoneModel: "El modelo no está descargado. Descárgalo desde los ajustes.", phoneMemory: "El teléfono no puede cargar el modelo. Cierra otras apps o prueba el más ligero.", phoneSpace: "No hay suficiente espacio libre en el teléfono.", phoneFile: "El archivo descargado no está completo. Inténtalo de nuevo.",
     noUrl: 'La dirección del servidor no es válida. Debe empezar por http:// o https://.',
     auth: 'La clave API no es válida o no tiene permisos. Revísala en los ajustes.',
     credit: 'Tu cuenta de IA se ha quedado sin crédito. Recárgala en la web del proveedor.',
@@ -280,9 +358,8 @@ const es: ExtraStrings = {
   emptyBody: 'Crea la primera con una frase o empieza con una ya lista.',
   goCreate: 'Crear una app',
   paste: 'Pegar app',
-  pasteEmpty: 'El portapapeles está vacío. Copia antes el código de una app compartida desde AppFromAI.',
+  pasteEmpty: 'El portapapeles está vacío. Copia antes el código de una app compartida desde AppFromAi.',
   pasteInvalid: 'El texto copiado no es una app válida.',
-  holdHint: 'Mantén pulsada una app para renombrarla, compartirla o eliminarla.',
   open: 'Abrir', rename: 'Renombrar', save: 'Guardar', share: 'Compartir', remove: 'Eliminar',
   edit: 'Modificar',
   editTitle: '¿Qué quieres cambiar?',
@@ -313,7 +390,6 @@ const es: ExtraStrings = {
   testOk: (n) => (n === 1 ? 'Funciona. 1 modelo disponible.' : `Funciona. ${n} modelos disponibles.`),
   modelMissing: 'La conexión funciona, pero el modelo elegido no está en la lista. Elige uno abajo.',
   pickModel: 'Modelos disponibles',
-  notSet: 'Sin configurar',
   ollamaUrlHint: 'Usa la IP de tu ordenador, por ejemplo http://192.168.1.20:11434, e inicia Ollama con OLLAMA_HOST=0.0.0.0. Desde el emulador Android: http://10.0.2.2:11434.',
   openAiUrlHint: 'Sirve cualquier servicio compatible con OpenAI.',
 };
@@ -334,8 +410,29 @@ const fr: ExtraStrings = {
   ready: 'Prêtes à l’emploi',
   readyHint: 'Elles s’ouvrent tout de suite, sans IA. Tu peux ensuite les modifier.',
   setupTitle: 'Connecte une IA pour créer tes apps',
-  setupBody: 'Claude, OpenAI ou un modèle sur ton ordinateur.',
+  setupBody: "Le téléphone lui-même, ton ordinateur, OpenAI ou Claude.",
   setupAction: 'Connecter',
+  who: {
+    question: "Qui crée tes apps ?", phone: "Ce téléphone", phoneHint: "Gratuit et privé. Une fois le modèle téléchargé, pas besoin d’internet.", remote: "Une IA externe", remoteHint: "Ton ordinateur, OpenAI ou Claude. Connexion nécessaire.",
+    onlyPhone: "Quand le téléphone est actif, Ollama, OpenAI et Claude sont désactivés.", pickModel: "Choisis le modèle", pickRemote: "Choisis laquelle utiliser",
+    about: { ollama: "Un modèle sur ton ordinateur, gratuit", openai: "En ligne, avec ta clé", claude: "En ligne, avec ta clé" },
+    inUse: "Utilisée", ready: "Configurée", todo: "À configurer", notAvailable: "Non disponible", homePhone: "Le modèle du téléphone n’est pas prêt",
+    status: {
+      ready: (n) => `Tout est prêt : tes apps sont créées par ${n}.`, paused: (n) => `${n} n’est téléchargé qu’en partie : touche « Reprendre ».`, choose: (n) => `${n} est déjà téléchargé : touche « Utiliser ».`, other: (n) => `${n} est déjà configurée : ouvre-la dans la liste et touche « Utiliser ».`,
+      loading: (n, p) => `Téléchargement de ${n} : ${p} %.`,
+      unsupported: "Cette version de l’app ne peut pas utiliser le téléphone : choisis une IA externe.", missing: "Il manque le modèle : télécharges-en un.", setup: "Encore une étape : ouvre une IA dans la liste ci-dessous et configure-la.",
+    },
+  },
+  phone: {
+    download: "Télécharger", resume: "Reprendre", pause: "Pause", keepOpen: "Garde l’app ouverte. Wi-Fi conseillé.", remove: "Supprimer", note: "Créer une app sur le téléphone peut prendre plusieurs minutes, surtout la première fois. Modèles de Google sous licence Apache 2.0, téléchargés depuis Hugging Face.", removeBody: "Cela libère de l’espace. Il faudra le télécharger à nouveau pour l’utiliser.",
+    about: { e2b: "Plus léger et rapide. Bien pour des apps simples.", e4b: "Comprend mieux les demandes, mais plus lent ; il faut un téléphone puissant." },
+    needs: (size, ram) => `Taille : ${size} ; au moins ${ram} Go de mémoire (RAM) conseillés.`,
+    removeTitle: (name) => `Supprimer ${name} ?`,
+  },
+  proposal: {
+    reading: "Je lis ta demande…", title: (name) => `Voici mon idée : ${name}`, hint: "Touche un point pour l’enlever.", impossible: "Je ne peux pas faire cela", ideas: "Veux-tu aussi…", more: "Est-ce correct, ou veux-tu changer quelque chose ?", placeholder: "Par exemple : ajoute une photo, enlève le son…", update: "Mettre à jour", confirm: "Oui, crée-la", unmet: "L’app est prête, mais vérifie",
+    limits: { live_internet_data: "il faut des données d’internet en direct", controls_other_devices: "une app ne peut pas commander d’autres appareils", reads_other_apps: "je ne peux pas lire les autres apps", recognises_photo_content: "je ne peux pas reconnaître le contenu d’une photo", draws_over_live_camera: "je ne peux pas dessiner sur la caméra", '3d_graphics': "la 3D n’est pas disponible" },
+  },
   phases: { thinking: 'Je cerne ton besoin', designing: 'Je dessine les écrans', coding: 'J’écris la logique', testing: 'J’essaie chaque bouton' },
   repairing: (n) => `Le test a trouvé une erreur : je la corrige (essai ${n} sur 3)`,
   longWait: 'Garde l’app ouverte jusqu’à la fin.',
@@ -345,6 +442,8 @@ const fr: ExtraStrings = {
   retry: 'Réessayer',
   errors: {
     noKey: 'La clé API manque. Ajoute-la dans les réglages.',
+    phoneDownload: "Téléchargement interrompu. Vérifie la connexion et réessaie.",
+    phoneEngine: "Cette version de l’app ne peut pas utiliser de modèle sur le téléphone : il faut l’app installée, pas Expo Go.", phoneModel: "Le modèle n’est pas téléchargé. Télécharge-le depuis les réglages.", phoneMemory: "Le téléphone ne peut pas charger le modèle. Ferme d’autres apps ou essaie le plus léger.", phoneSpace: "Il n’y a pas assez d’espace libre sur le téléphone.", phoneFile: "Le fichier téléchargé n’est pas complet. Réessaie.",
     noUrl: 'L’adresse du serveur n’est pas valide. Elle doit commencer par http:// ou https://.',
     auth: 'La clé API n’est pas valide ou manque de droits. Vérifie-la dans les réglages.',
     credit: 'Ton compte IA n’a plus de crédit. Recharge-le sur le site du fournisseur.',
@@ -363,9 +462,8 @@ const fr: ExtraStrings = {
   emptyBody: 'Crée la première en une phrase, ou pars d’une app déjà prête.',
   goCreate: 'Créer une app',
   paste: 'Coller une app',
-  pasteEmpty: 'Le presse-papiers est vide. Copie d’abord le code d’une app partagée depuis AppFromAI.',
+  pasteEmpty: 'Le presse-papiers est vide. Copie d’abord le code d’une app partagée depuis AppFromAi.',
   pasteInvalid: 'Le texte copié n’est pas une app valide.',
-  holdHint: 'Appuie longuement sur une app pour la renommer, la partager ou la supprimer.',
   open: 'Ouvrir', rename: 'Renommer', save: 'Enregistrer', share: 'Partager', remove: 'Supprimer',
   edit: 'Modifier',
   editTitle: 'Que veux-tu changer ?',
@@ -396,7 +494,6 @@ const fr: ExtraStrings = {
   testOk: (n) => (n === 1 ? 'Ça marche. 1 modèle disponible.' : `Ça marche. ${n} modèles disponibles.`),
   modelMissing: 'La connexion fonctionne, mais le modèle choisi n’est pas dans la liste. Choisis-en un ci-dessous.',
   pickModel: 'Modèles disponibles',
-  notSet: 'À configurer',
   ollamaUrlHint: 'Utilise l’IP de ton ordinateur, par exemple http://192.168.1.20:11434, et lance Ollama avec OLLAMA_HOST=0.0.0.0. Depuis l’émulateur Android : http://10.0.2.2:11434.',
   openAiUrlHint: 'Tout service compatible OpenAI convient.',
 };
@@ -417,8 +514,29 @@ const de: ExtraStrings = {
   ready: 'Sofort nutzbar',
   readyHint: 'Öffnen sich direkt, ganz ohne KI. Später kannst du sie ändern.',
   setupTitle: 'Verbinde eine KI, um eigene Apps zu erstellen',
-  setupBody: 'Claude, OpenAI oder ein Modell auf deinem Computer.',
+  setupBody: "Das Handy selbst, dein Computer, OpenAI oder Claude.",
   setupAction: 'Verbinden',
+  who: {
+    question: "Wer erstellt deine Apps?", phone: "Dieses Handy", phoneHint: "Kostenlos und privat. Nach dem Laden des Modells ist kein Internet nötig.", remote: "Eine externe KI", remoteHint: "Dein Computer, OpenAI oder Claude. Braucht eine Verbindung.",
+    onlyPhone: "Solange das Handy aktiv ist, sind Ollama, OpenAI und Claude aus.", pickModel: "Modell wählen", pickRemote: "Wähle, welche du nutzt",
+    about: { ollama: "Ein Modell auf deinem Computer, kostenlos", openai: "Online, mit deinem Schlüssel", claude: "Online, mit deinem Schlüssel" },
+    inUse: "In Gebrauch", ready: "Eingerichtet", todo: "Nicht eingerichtet", notAvailable: "Nicht verfügbar", homePhone: "Das Modell auf dem Handy ist nicht bereit",
+    status: {
+      ready: (n) => `Alles bereit: Deine Apps erstellt ${n}.`, paused: (n) => `${n} ist nur teilweise geladen: Tippe auf „Fortsetzen“.`, choose: (n) => `${n} ist schon geladen: Tippe auf „verwenden“.`, other: (n) => `${n} ist schon eingerichtet: Öffne es in der Liste und tippe auf „verwenden“.`,
+      loading: (n, p) => `${n} wird geladen: ${p} %.`,
+      unsupported: "Diese Version der App kann das Handy nicht nutzen: Wähle eine externe KI.", missing: "Es fehlt ein Modell: Lade eines herunter.", setup: "Ein Schritt fehlt: Öffne unten eine KI aus der Liste und richte sie ein.",
+    },
+  },
+  phone: {
+    download: "Herunterladen", resume: "Fortsetzen", pause: "Pause", keepOpen: "Lass die App geöffnet. WLAN empfohlen.", remove: "Löschen", note: "Eine App auf dem Handy zu erstellen kann mehrere Minuten dauern, vor allem beim ersten Mal. Modelle von Google, Lizenz Apache 2.0, geladen von Hugging Face.", removeBody: "Das gibt Speicher frei. Für die weitere Nutzung muss es neu geladen werden.",
+    about: { e2b: "Leichter und schneller. Gut für einfache Apps.", e4b: "Versteht Anfragen besser, ist aber langsamer und braucht ein starkes Handy." },
+    needs: (size, ram) => `Größe: ${size}; mindestens ${ram} GB Arbeitsspeicher (RAM) empfohlen.`,
+    removeTitle: (name) => `${name} löschen?`,
+  },
+  proposal: {
+    reading: "Ich lese deine Anfrage…", title: (name) => `So mache ich es: ${name}`, hint: "Tippe auf einen Punkt, um ihn zu entfernen.", impossible: "Das kann ich nicht", ideas: "Möchtest du auch…", more: "Passt das, oder möchtest du etwas ändern?", placeholder: "Zum Beispiel: ein Foto dazu, den Ton weg…", update: "Vorschlag aktualisieren", confirm: "Ja, erstellen", unmet: "Die App ist fertig, aber prüfe bitte",
+    limits: { live_internet_data: "dafür braucht es Live-Daten aus dem Internet", controls_other_devices: "eine App kann keine anderen Geräte steuern", reads_other_apps: "ich kann andere Apps nicht lesen", recognises_photo_content: "ich kann den Inhalt eines Fotos nicht erkennen", draws_over_live_camera: "ich kann nicht über das Kamerabild zeichnen", '3d_graphics': "3D-Grafik ist nicht verfügbar" },
+  },
   phases: { thinking: 'Ich verstehe die Aufgabe', designing: 'Ich gestalte die Ansichten', coding: 'Ich schreibe die Logik', testing: 'Ich teste jeden Knopf' },
   repairing: (n) => `Der Test fand einen Fehler: Ich behebe ihn (Versuch ${n} von 3)`,
   longWait: 'Lass die App geöffnet, bis sie fertig ist.',
@@ -428,6 +546,8 @@ const de: ExtraStrings = {
   retry: 'Erneut versuchen',
   errors: {
     noKey: 'Der API-Schlüssel fehlt. Füge ihn in den Einstellungen hinzu.',
+    phoneDownload: "Download unterbrochen. Prüfe die Verbindung und versuche es erneut.",
+    phoneEngine: "Diese Version der App kann keine Modelle auf dem Handy nutzen: Du brauchst die installierte App, nicht Expo Go.", phoneModel: "Das Modell ist nicht geladen. Lade es in den Einstellungen.", phoneMemory: "Das Handy kann das Modell nicht laden. Schließe andere Apps oder nimm das leichtere.", phoneSpace: "Auf dem Handy ist nicht genug Speicher frei.", phoneFile: "Die geladene Datei ist nicht vollständig. Versuche es erneut.",
     noUrl: 'Die Serveradresse ist ungültig. Sie muss mit http:// oder https:// beginnen.',
     auth: 'Der API-Schlüssel ist ungültig oder hat keine Rechte. Prüfe ihn in den Einstellungen.',
     credit: 'Das Guthaben deines KI-Kontos ist aufgebraucht. Lade es beim Anbieter auf.',
@@ -446,9 +566,8 @@ const de: ExtraStrings = {
   emptyBody: 'Erstelle die erste mit einem Satz oder starte mit einer fertigen App.',
   goCreate: 'App erstellen',
   paste: 'App einfügen',
-  pasteEmpty: 'Die Zwischenablage ist leer. Kopiere zuerst den Code einer aus AppFromAI geteilten App.',
+  pasteEmpty: 'Die Zwischenablage ist leer. Kopiere zuerst den Code einer aus AppFromAi geteilten App.',
   pasteInvalid: 'Der kopierte Text ist keine gültige App.',
-  holdHint: 'Halte eine App gedrückt, um sie umzubenennen, zu teilen oder zu löschen.',
   open: 'Öffnen', rename: 'Umbenennen', save: 'Speichern', share: 'Teilen', remove: 'Löschen',
   edit: 'Ändern',
   editTitle: 'Was möchtest du ändern?',
@@ -479,7 +598,6 @@ const de: ExtraStrings = {
   testOk: (n) => (n === 1 ? 'Funktioniert. 1 Modell verfügbar.' : `Funktioniert. ${n} Modelle verfügbar.`),
   modelMissing: 'Die Verbindung klappt, aber das gewählte Modell ist nicht in der Liste. Wähle unten eines aus.',
   pickModel: 'Verfügbare Modelle',
-  notSet: 'Nicht eingerichtet',
   ollamaUrlHint: 'Nutze die IP deines Computers, z. B. http://192.168.1.20:11434, und starte Ollama mit OLLAMA_HOST=0.0.0.0. Im Android-Emulator: http://10.0.2.2:11434.',
   openAiUrlHint: 'Jeder OpenAI-kompatible Dienst funktioniert.',
 };

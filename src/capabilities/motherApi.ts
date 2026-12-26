@@ -16,6 +16,7 @@ import { createFileStorageCapability } from './fileStorage';
 import { createClipboardCapability } from './clipboard';
 import { createHapticsCapability } from './haptics';
 import { createShareCapability } from './share';
+import { createSoundCapability } from './sound';
 import { createTtsCapability } from './tts';
 import { createModulesCapability } from './modulesCapability';
 
@@ -50,12 +51,13 @@ export function createMotherApi(opts: MotherApiOptions): MotherApi {
   const linkingImpl = createLinkingCapability();
   const torchImpl = createTorchCapability(registry);
   const locationImpl = createLocationCapability();
-  const sensorsImpl = createSensorsCapability();
+  const sensorsImpl = createSensorsCapability(registry);
   const filesImpl = createFileStorageCapability(moduleId);
   const clipboardImpl = createClipboardCapability();
   const hapticsImpl = createHapticsCapability();
   const shareImpl = createShareCapability();
   const ttsImpl = createTtsCapability(registry);
+  const soundImpl = createSoundCapability(registry);
   const modulesImpl = createModulesCapability(
     granted,
     allowNetworkFetch,
@@ -87,6 +89,10 @@ export function createMotherApi(opts: MotherApiOptions): MotherApi {
       stop: async () => {
         if (!can('audioRecorder')) deny('audioRecorder');
         return audioImpl.stop();
+      },
+      getLevel: async () => {
+        if (!can('audioRecorder')) deny('audioRecorder');
+        return audioImpl.getLevel();
       },
     },
     audioPlayer: {
@@ -170,6 +176,10 @@ export function createMotherApi(opts: MotherApiOptions): MotherApi {
         if (!can('sensors')) deny('sensors');
         return sensorsImpl.getLight();
       },
+      getSteps: async () => {
+        if (!can('sensors')) deny('sensors');
+        return sensorsImpl.getSteps();
+      },
     },
     linking: {
       openUrl: async (url) => {
@@ -225,6 +235,10 @@ export function createMotherApi(opts: MotherApiOptions): MotherApi {
       speak: async (text, opts) => ttsImpl.speak(text, opts),
       stop: async () => ttsImpl.stop(),
       isSpeaking: async () => ttsImpl.isSpeaking(),
+    },
+    sound: {
+      play: async (sound, opts) => soundImpl.play(sound, opts),
+      stop: async () => soundImpl.stop(),
     },
     modules: {
       list: () => modulesImpl.list(),

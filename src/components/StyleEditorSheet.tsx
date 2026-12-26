@@ -264,7 +264,7 @@ export function StyleEditorSheet({
                 disabled={!hasChanges}
                 onPress={() => onSave(colorChanges, textChanges)}
               >
-                <Ionicons name="checkmark" size={16} color="#fff" />
+                <Ionicons name="checkmark" size={16} color="#0a0a0d" />
                 <Text style={rs.saveBtnText}>{t.styleEditorSave}</Text>
               </Pressable>
             </View>
@@ -359,7 +359,7 @@ const rs = StyleSheet.create({
     paddingHorizontal: 12, paddingVertical: 8,
   },
   applyBtnDisabled: { opacity: 0.35 },
-  applyBtnText: { color: '#fff', fontSize: 13, fontWeight: '600' },
+  applyBtnText: { color: C.onPrimary, fontSize: 13, fontWeight: '600' },
 
   /* Text rows */
   textRow: {
@@ -384,5 +384,5 @@ const rs = StyleSheet.create({
     borderRadius: 12, paddingVertical: 14, backgroundColor: C.primary,
   },
   saveBtnDisabled: { opacity: 0.35 },
-  saveBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  saveBtnText: { color: C.onPrimary, fontSize: 15, fontWeight: '700' },
 });

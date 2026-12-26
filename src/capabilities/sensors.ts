@@ -4,7 +4,9 @@ import {
   Gyroscope,
   LightSensor,
   Magnetometer,
+  Pedometer,
 } from 'expo-sensors';
+import type { CapabilityRegistry } from './capabilityRegistry';
 
 type Subscription = { remove: () => void };
 type SensorModule<T extends Record<string, number>> = {
@@ -42,8 +44,27 @@ async function readSensorOnce<T extends Record<string, number>>(
   });
 }
 
-export function createSensorsCapability() {
+export function createSensorsCapability(registry: CapabilityRegistry) {
+  let counter: Subscription | null = null;
+  let total = 0;
+  let given = 0;
   return {
+    async getSteps() {
+      if (!counter) {
+        if (!(await Pedometer.isAvailableAsync())) throw new Error('Contapassi non disponibile su questo dispositivo');
+        const perm = await Pedometer.requestPermissionsAsync();
+        if (!perm.granted) throw new Error('Permesso attività fisica negato');
+        // Il sistema può contare più chiamate mentre aspetta il permesso: basta un solo ascolto.
+        if (!counter) {
+          total = given = 0;
+          counter = Pedometer.watchStepCount((e) => { total = e.steps; });
+          registry.register('steps', () => { counter?.remove(); counter = null; });
+        }
+      }
+      const steps = Math.max(0, total - given);
+      given = total;
+      return { steps };
+    },
     getAccelerometer: () => readSensorOnce(Accelerometer, 'Accelerometro'),
     getGyroscope: () => readSensorOnce(Gyroscope, 'Giroscopio'),
     getMagnetometer: () => readSensorOnce(Magnetometer, 'Magnetometro'),

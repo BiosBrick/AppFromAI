@@ -1,3 +1,4 @@
+import { readPath } from './template';
 import type { UiNode } from '../types/uiNodes';
 
 /** Visita in profondità di tutti i nodi, schermate del navigator incluse. */
@@ -39,6 +40,8 @@ export function collectActions(root: UiNode): string[] {
       case 'button':
         if (!n.navigate) add(n.action);
         break;
+      case 'input':
+      case 'textarea':
       case 'switch':
       case 'slider':
       case 'select':
@@ -65,6 +68,17 @@ export function collectActions(root: UiNode): string[] {
     }
   });
   return [...out];
+}
+
+/** Rinomina un'action in tutti i punti della UI che la richiamano. */
+export function renameAction(root: UiNode, from: string, to: string): void {
+  walkUi(root, (n) => {
+    const props = n as unknown as Record<string, unknown>;
+    for (const prop of ['action', 'onFocus', 'itemAction', 'toggleAction', 'deleteAction', 'tickAction']) {
+      if (props[prop] === from) props[prop] = to;
+    }
+    if (n.type === 'gamepad') n.buttons.forEach((b) => { if (b.action === from) b.action = to; });
+  });
 }
 
 export function buildInitialState(root: UiNode): Record<string, unknown> {
@@ -113,17 +127,42 @@ export function missingControlValues(root: UiNode, state: Record<string, unknown
   return acc;
 }
 
-/** Valuta `visibleWhen`: "bind", "!bind", "bind==valore", "bind!=valore". */
+/** Condizioni `visibleWhen` di ogni nodo, comprese quelle dei contenitori. */
+export function visibilityOf(root: UiNode): Map<UiNode, string[]> {
+  const out = new Map<UiNode, string[]>();
+  const visit = (n: UiNode, inherited: string[]) => {
+    const own = n.visibleWhen ? [...inherited, n.visibleWhen] : inherited;
+    out.set(n, own);
+    if (n.type === 'navigator') Object.values(n.screens).forEach((s) => visit(s, own));
+    else if ('components' in n && Array.isArray(n.components)) n.components.forEach((c) => visit(c, own));
+  };
+  visit(root, []);
+  return out;
+}
+
+/** Valuta `visibleWhen`: "bind", "!bind", confronti (== != > < >= <=), anche uniti con && e ||. */
 export function isVisible(condition: string | undefined, state: Record<string, unknown>): boolean {
   if (!condition?.trim()) return true;
-  const cmp = condition.match(/^\s*([\w.-]+)\s*(={2,3}|!={1,2})\s*(.*?)\s*$/);
+  return condition.split('||').some((any) => any.split('&&').every((part) => holds(part, state)));
+}
+
+function holds(part: string, state: Record<string, unknown>): boolean {
+  const condition = part.trim().replace(/^\((.*)\)$/, '$1').trim();
+  const cmp = condition.match(/^([\w.[\]-]+?)\s*(={2,3}|!={1,2}|>=|<=|>|<)\s*(.*?)$/);
   if (cmp) {
-    const expected = cmp[3].replace(/^['"]|['"]$/g, '');
-    const equal = String(state[cmp[1]] ?? '') === expected;
+    const value = readPath(state, cmp[1]);
+    const expected = cmp[3].replace(/^['"]+|['"]+$/g, '');
+    if (/[<>]/.test(cmp[2])) {
+      const [a, b] = [Number(value ?? 0), Number(expected)];
+      return cmp[2] === '>' ? a > b : cmp[2] === '<' ? a < b : cmp[2] === '>=' ? a >= b : a <= b;
+    }
+    const missing = value === undefined || value === null;
+    const equal = missing ? ['', 'null', 'undefined', 'false'].includes(expected) : String(value) === expected;
     return cmp[2].startsWith('!') ? !equal : equal;
   }
-  const negated = condition.trim().startsWith('!');
-  const value = state[condition.trim().replace(/^!\s*/, '')];
+  if (condition === 'true' || condition === 'false') return condition === 'true';
+  const negated = condition.startsWith('!');
+  const value = readPath(state, condition.replace(/^!+\s*/, ''));
   const truthy = Array.isArray(value) ? value.length > 0 : Boolean(value) && value !== '0' && value !== 'false';
   return negated ? !truthy : truthy;
 }

@@ -1,4 +1,7 @@
 import type { AppSettings } from '../settings/settingsStore';
+import type { Schema } from './schemaKit';
+import { appSchema, type GameMode } from './appSchema';
+import { chatPhone, isPhoneModel } from './phone';
 import { AiError, errorFromStatus, streamPost } from './transport';
 
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
@@ -7,6 +10,13 @@ export type ChatRequest = {
   system: string;
   messages: ChatMessage[];
   signal?: AbortSignal;
+  /** Che tipo di gioco è permesso: restringe lo schema imposto ai modelli locali. */
+  game?: GameMode;
+  /** Schema della risposta per i modelli locali, al posto di quello dell'app completa. */
+  schema?: Schema;
+  maxTokens?: number;
+  /** 1 al primo tentativo: dopo un fallimento conviene variare di più la risposta. */
+  attempt?: number;
   /** Testo accumulato finora. */
   onText?: (text: string) => void;
 };
@@ -14,11 +24,26 @@ export type ChatRequest = {
 export type ProviderConfig = Pick<
   AppSettings,
   | 'provider' | 'ollamaUrl' | 'ollamaModel' | 'openaiUrl' | 'openaiKey' | 'openaiModel'
-  | 'claudeBaseUrl' | 'claudeApiKey' | 'claudeModel'
->;
+  | 'claudeBaseUrl' | 'claudeApiKey' | 'claudeModel' | 'phoneModel'
+> & Partial<Pick<AppSettings, 'ollamaChecked'>>;
+
+/** Modelli piccoli, che girano sul computer o sul telefono: scrivono una scheda invece del codice. */
+export const isLocal = (cfg: Pick<ProviderConfig, 'provider'>) => cfg.provider === 'ollama' || cfg.provider === 'phone';
 
 const MAX_OUTPUT_TOKENS = 32_000;
-const OLLAMA_CONTEXT = 16_384;
+const OLLAMA_CONTEXT = 32_768;
+/** Ragionamento incluso. Senza un tetto un modello locale che si avvita scrive per decine di minuti. */
+const OLLAMA_MAX_TOKENS = 12_000;
+
+/** Riconosce un modello che ripete all'infinito lo stesso brano. */
+export function isLooping(text: string): boolean {
+  if (/\s{200}$/.test(text)) return true;
+  if (text.length < 4_000) return false;
+  const tail = text.slice(-160);
+  let count = 0;
+  for (let at = text.indexOf(tail); at !== -1 && count < 8; at = text.indexOf(tail, at + 1)) count++;
+  return count >= 8;
+}
 
 const trimUrl = (url: string) => url.trim().replace(/\/+$/, '');
 
@@ -135,11 +160,26 @@ async function chatOpenAi(cfg: ProviderConfig, req: ChatRequest): Promise<string
 }
 
 async function chatOllama(cfg: ProviderConfig, req: ChatRequest): Promise<string> {
+  try {
+    return await streamOllama(cfg, req, req.schema ?? appSchema(req.game ?? 'any'));
+  } catch (e) {
+    // Versioni vecchie di Ollama non accettano lo schema: si torna al JSON libero.
+    if (e instanceof AiError && (e.status === 400 || e.status === 500) && /format|schema|grammar/i.test(e.message)) {
+      return streamOllama(cfg, req, 'json');
+    }
+    throw e;
+  }
+}
+
+async function streamOllama(cfg: ProviderConfig, req: ChatRequest, format: unknown): Promise<string> {
   const root = ollamaRoot(cfg.ollamaUrl);
   if (!/^https?:\/\//.test(root)) throw new AiError('noUrl', 'URL Ollama non valido');
   let text = '';
+  let thinking = '';
   let stop = '';
-  await streamPost({
+  let checkedAt = 0;
+  let closed = '';
+  const stream = streamPost({
     url: `${root}/api/chat`,
     headers: { 'Content-Type': 'application/json' },
     signal: req.signal,
@@ -148,9 +188,11 @@ async function chatOllama(cfg: ProviderConfig, req: ChatRequest): Promise<string
     body: {
       model: cfg.ollamaModel.trim(),
       stream: true,
-      format: 'json',
+      // Con il ragionamento attivo Ollama a volte ignora lo schema, e i modelli grandi pensano per minuti.
+      think: false,
+      format,
       messages: [{ role: 'system', content: req.system }, ...req.messages],
-      options: { temperature: 0.2, num_ctx: OLLAMA_CONTEXT, num_predict: -1 },
+      options: { temperature: (req.attempt ?? 1) > 1 ? 0.4 : 0.2, num_ctx: OLLAMA_CONTEXT, num_predict: req.maxTokens ?? OLLAMA_MAX_TOKENS },
     },
     onLine: (line) => {
       const e = parseEvent(line);
@@ -160,16 +202,47 @@ async function chatOllama(cfg: ProviderConfig, req: ChatRequest): Promise<string
         text += e.message.content;
         req.onText?.(text);
       }
+      if (typeof e.message?.thinking === 'string') thinking += e.message.thinking;
       if (e.done_reason) stop = e.done_reason;
+      const length = text.length + thinking.length;
+      if (length - checkedAt > 250) {
+        checkedAt = length;
+        if (isLooping(text || thinking)) throw new AiError('truncated', 'Risposta interrotta: il modello si ripeteva');
+      }
     },
   });
-  if (stop === 'length') throw new AiError('truncated', 'Risposta interrotta: contesto del modello esaurito');
+  try {
+    await stream;
+  } catch (e) {
+    // Vincolato a uno schema, il modello a volte finisce ma continua con soli spazi: basta chiudere le parentesi.
+    if (req.schema && /\s{200}$/.test(text)) closed = closeJson(text);
+    if (!closed) throw e;
+    return closed;
+  }
+  if (stop === 'length') throw new AiError('truncated', 'Risposta interrotta: limite di lunghezza raggiunto');
   return text;
+}
+
+/** Chiude un JSON interrotto fra un elemento e l'altro; '' se si è fermato a metà di un valore. */
+export function closeJson(text: string): string {
+  const open: string[] = [];
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { if (c === '\\') i++; else if (c === '"') quoted = false; }
+    else if (c === '"') quoted = true;
+    else if (c === '{') open.push('}');
+    else if (c === '[') open.push(']');
+    else if (c === '}' || c === ']') open.pop();
+  }
+  const whole = text.trim().replace(/,$/, '') + open.reverse().join('');
+  try { JSON.parse(whole); return whole; } catch { return ''; }
 }
 
 export function chat(cfg: ProviderConfig, req: ChatRequest): Promise<string> {
   if (cfg.provider === 'claude') return chatClaude(cfg, req);
   if (cfg.provider === 'openai') return chatOpenAi(cfg, req);
+  if (cfg.provider === 'phone') return chatPhone(cfg.phoneModel, { ...req, schema: req.schema ?? appSchema(req.game ?? 'any') });
   return chatOllama(cfg, req);
 }
 
@@ -179,6 +252,8 @@ export function isProviderReady(cfg: ProviderConfig): boolean {
   if (cfg.provider === 'openai') {
     return Boolean(cfg.openaiKey.trim()) || !openAiChatUrl(cfg.openaiUrl).startsWith('https://api.openai.com/');
   }
+  if (cfg.provider === 'phone') return isPhoneModel(cfg.phoneModel);
+  if (cfg.ollamaUrl.trim() && cfg.ollamaUrl === cfg.ollamaChecked) return true;
   return Boolean(cfg.ollamaUrl.trim()) && !/\/\/(localhost|127\.0\.0\.1)/.test(cfg.ollamaUrl);
 }
 

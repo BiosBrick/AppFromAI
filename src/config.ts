@@ -12,8 +12,8 @@ export function getDefaultOllamaBaseUrl(): string {
   return u || 'http://localhost:11434';
 }
 
-/** Nome modello come in `ollama list` (es. gemma2:4b). */
+/** Nome modello come in `ollama list` (es. gemma4:e4b-mlx). */
 export function getDefaultOllamaModel(): string {
   const m = process.env.EXPO_PUBLIC_OLLAMA_MODEL?.trim();
-  return m || 'gemma3:4b';
+  return m || 'gemma4:e4b-mlx';
 }

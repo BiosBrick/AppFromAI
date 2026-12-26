@@ -5,7 +5,7 @@ type SettingsCtx = {
   settings: AppSettings;
   /** False finché le impostazioni salvate non sono state lette. */
   ready: boolean;
-  updateSettings: (patch: Partial<AppSettings>) => void;
+  updateSettings: (patch: Partial<AppSettings> | ((now: AppSettings) => Partial<AppSettings>)) => void;
 };
 
 const Ctx = createContext<SettingsCtx | null>(null);
@@ -21,9 +21,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
+  const updateSettings = useCallback<SettingsCtx['updateSettings']>((patch) => {
     setSettings((prev) => {
-      const next = { ...prev, ...patch };
+      const next = { ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) };
       void persistSettings(next);
       return next;
     });

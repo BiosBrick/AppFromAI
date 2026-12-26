@@ -43,9 +43,9 @@ export function ModulePermissionGate({ name, permissions, onAllow, onDeny, busy 
 
 const s = StyleSheet.create({
   scroll: { flexGrow: 1, justifyContent: 'center', padding: 24, gap: 22, width: '100%', maxWidth: 520, alignSelf: 'center' },
-  title: { color: C.text, fontSize: 25, lineHeight: 31, fontWeight: '800' },
-  list: { backgroundColor: C.surface, borderRadius: R.md, paddingHorizontal: 18, paddingVertical: 6 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 56 },
-  label: { flex: 1, color: C.text, fontSize: 17 },
-  body: { color: C.muted, fontSize: 15, lineHeight: 22 },
+  title: { color: C.text, fontSize: 34, lineHeight: 38, fontWeight: '900', letterSpacing: -1.2 },
+  list: { backgroundColor: C.surface, borderRadius: R.lg, paddingHorizontal: 20, paddingVertical: 6 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 64 },
+  label: { flex: 1, color: C.text, fontSize: 18, fontWeight: '600' },
+  body: { color: C.muted, fontSize: 16, lineHeight: 23 },
 });

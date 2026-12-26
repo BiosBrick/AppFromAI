@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SPEC_MARK } from '../blocks/mark';
 import { MOTHER_ALLOWED_PERMISSIONS, type MotherPermission } from '../types/generatedModule';
 
 function slugManifestId(raw: string): string {
@@ -46,6 +47,12 @@ const PERMISSION_USAGE: [MotherPermission, RegExp][] = [
 /** Il modello dimentica spesso un permesso nel manifest: lo si ricava dal codice, e l'utente lo approva comunque. */
 function inferPermissions(code: string): MotherPermission[] {
   return PERMISSION_USAGE.filter(([, re]) => re.test(code)).map(([p]) => p);
+}
+
+function mentions(code: string, permission: string): boolean {
+  if (permission === 'network') return /\b(network|fetch|XMLHttpRequest|WebSocket|https?:)/.test(code);
+  if (permission === 'storage') return true;
+  return new RegExp(permission === 'audioRecorder' ? 'audio(Recorder|Player)' : permission).test(code);
 }
 
 function normalizeKeyboardType(
@@ -243,6 +250,14 @@ function normalizeUiNode(node: unknown, path: string): unknown {
   }
 
   if (type === 'button') {
+    // "action": "navigate" con la schermata in actionInput, o "action": "__back": l'intenzione è una sola.
+    if (typeof n.navigate !== 'string' && typeof n.action === 'string') {
+      const input = (n.actionInput ?? n.input ?? {}) as Record<string, unknown>;
+      const target = input.target ?? input.screen ?? input.to ?? input.name;
+      if (n.action === '__back') n.navigate = '__back';
+      else if (/^(navigate|navigateTo|goTo|openScreen)$/.test(n.action) && typeof target === 'string') n.navigate = target;
+      if (n.navigate) { delete n.action; delete n.actionInput; delete n.input; }
+    }
     const hasNavigate = typeof n.navigate === 'string' && !!n.navigate;
     // I bottoni navigate non richiedono action: non aggiungere 'onPress' di default.
     if (!hasNavigate && (typeof n.action !== 'string' || !n.action)) n.action = 'onPress';
@@ -351,6 +366,8 @@ function normalizeUiNode(node: unknown, path: string): unknown {
     delete n.tickMs;
     return n;
   }
+
+  if (type === 'mirror') return n;
 
   if (type === 'text' || type === 'audioRecorder' || type === 'qrScanner') {
     if (type === 'text' && typeof n.text !== 'string') {
@@ -480,7 +497,10 @@ export function normalizeGeneratedModuleRaw(raw: unknown): unknown {
   m.runtime = 'javascript';
   if (typeof m.entry !== 'string' || !m.entry) m.entry = 'logic.js';
   if (typeof m.ui !== 'string' || !m.ui) m.ui = 'ui.json';
-  m.permissions = [...new Set([...filterPermissions(m.permissions), ...inferPermissions(code as string)])];
+  // Le app composte dai blocchi contengono il motore comune, che nomina ogni capacità: vale l'elenco del compilatore.
+  // Nelle altre un permesso dichiarato ma mai nominato nel codice non serve, e non si chiede.
+  const declared = filterPermissions(m.permissions);
+  m.permissions = String(code).startsWith(SPEC_MARK) ? declared : [...new Set([...declared.filter((p) => mentions(code as string, p)), ...inferPermissions(code as string)])];
   if (typeof m.icon !== 'string') delete m.icon;
   if (typeof m.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(m.color)) delete m.color;
 

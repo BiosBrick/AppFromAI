@@ -20,12 +20,16 @@ import { ModulePermissionGate } from '../../src/renderer/ModulePermissionGate';
 import { sensitivePermissions } from '../../src/security/permissions';
 import { prefetchNativePermissions } from '../../src/security/runtimePermissions';
 import type { MotherPermission, StoredModule } from '../../src/types/generatedModule';
+import { useDeviceLayout } from '../../src/utils/deviceLayout';
 import { Button, Chip, MenuRow, Sheet, inputStyle } from '../../src/ui/kit';
-import { C, R, readableOn } from '../../src/ui/theme';
+import { C, R, crown, readableOn } from '../../src/ui/theme';
+import { resolveTheme } from '../../src/renderer/components';
+import { hasWebGameNode } from '../../src/modules/uiTree';
 
 export default function ModuleScreen() {
   const { t, x } = useI18n();
   const router = useRouter();
+  const { screenWidth } = useDeviceLayout();
   const params = useLocalSearchParams<{ id: string }>();
   const id = String(params.id);
   const [mod, setMod] = useState<StoredModule | null | undefined>(undefined);
@@ -72,7 +76,7 @@ export default function ModuleScreen() {
     setSheet(null);
     const next = await run(request, { manifest: { ...mod.manifest, name: mod.name }, ui: mod.ui, code: mod.code });
     if (!next) return;
-    const saved = await replaceModule(id, next);
+    const saved = await replaceModule(id, next.module);
     if (!saved.ok) return;
     setChange('');
     await load();
@@ -103,7 +107,8 @@ export default function ModuleScreen() {
   const theme = mustAsk ? undefined : mod.ui.type === 'screen' || mod.ui.type === 'navigator' ? mod.ui.theme : undefined;
   const bg = theme?.bg ?? C.bg;
   const ink = readableOn(bg);
-  const accent = theme?.primary ?? (ink === '#ffffff' ? C.primary : '#4a39d1');
+  // Sotto l'intestazione continua la stessa sfumatura disegnata dentro l'app; i giochi hanno il loro sfondo pieno.
+  const top = mustAsk || hasWebGameNode(mod.ui) ? bg : crown(resolveTheme(theme));
 
   // Un permesso negato non è un difetto dell'app: si risolve concedendolo, non con l'AI.
   const denied = problem?.match(/Capability non disponibile: (\w+)/)?.[1] as MotherPermission | undefined;
@@ -116,13 +121,14 @@ export default function ModuleScreen() {
       <Stack.Screen
         options={{
           title: mod.name,
-          headerStyle: { backgroundColor: bg },
+          headerStyle: { backgroundColor: top },
+          headerTitleStyle: { fontSize: 20, fontWeight: '800' },
           headerTintColor: ink,
           headerRight: () => (
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Pressable accessibilityRole="button" onPress={() => setSheet('edit')} style={s.headerButton}>
-                <Ionicons name="sparkles" size={17} color={accent} />
-                <Text style={{ color: accent, fontSize: 16, fontWeight: '700' }}>{x.edit}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={x.edit} hitSlop={6} onPress={() => setSheet('edit')} style={[s.editButton, { backgroundColor: ink }]}>
+                <Ionicons name="sparkles" size={16} color={readableOn(ink)} />
+                {screenWidth >= 390 ? <Text maxFontSizeMultiplier={1.2} style={{ color: readableOn(ink), fontSize: 15, fontWeight: '800' }}>{x.edit}</Text> : null}
               </Pressable>
               <Pressable accessibilityRole="button" accessibilityLabel={x.more} onPress={() => setSheet('menu')} style={s.headerButton}>
                 <Ionicons name="ellipsis-horizontal" size={22} color={ink} />
@@ -151,6 +157,7 @@ export default function ModuleScreen() {
           motherApi={motherApi}
           onProblem={setProblem}
           webGameAllowNetwork={isModuleNetworkFetchEnabled() && Boolean(granted?.includes('network'))}
+          cameraAllowed={Boolean(permissions?.includes('camera')) && Boolean(granted?.includes('camera'))}
         />
       ) : null}
 
@@ -202,5 +209,6 @@ const s = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center', gap: 8, padding: 32 },
   missing: { color: C.text, fontSize: 20, fontWeight: '700' },
   headerButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 8 },
-  problem: { margin: 12, padding: 16, gap: 14, borderRadius: R.md, backgroundColor: C.surface, borderWidth: 1, borderColor: C.border },
+  editButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 38, paddingHorizontal: 14, borderRadius: 19, marginRight: 4 },
+  problem: { margin: 12, padding: 20, gap: 16, borderRadius: R.lg, backgroundColor: C.surface, borderWidth: 1, borderColor: C.border },
 });

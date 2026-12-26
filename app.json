@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "AppFromAI",
+    "name": "AppFromAi 2.0",
     "slug": "AppFromAI",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "orientation": "portrait",
     "scheme": "appfromai",
     "icon": "./assets/icon.png",
@@ -16,10 +16,10 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "AppFromAI uses the microphone only for modules that record audio.",
-        "NSCameraUsageDescription": "AppFromAI uses the camera only for modules that take photos, scan QR codes, or control the torch.",
-        "NSLocationWhenInUseUsageDescription": "AppFromAI uses location only for modules that require GPS.",
-        "NSMotionUsageDescription": "AppFromAI uses motion sensors only for modules that require them.",
+        "NSMicrophoneUsageDescription": "AppFromAi uses the microphone only for modules that record audio.",
+        "NSCameraUsageDescription": "AppFromAi uses the camera only for modules that take photos, scan QR codes, or control the torch.",
+        "NSLocationWhenInUseUsageDescription": "AppFromAi uses location only for modules that require GPS.",
+        "NSMotionUsageDescription": "AppFromAi uses motion sensors only for modules that require them.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },
@@ -33,7 +33,8 @@
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundImage": "./assets/adaptive-background.png",
         "backgroundColor": "#0f1f4a"
       },
       "edgeToEdgeEnabled": true,
@@ -46,7 +47,8 @@
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.POST_NOTIFICATIONS",
-        "android.permission.MODIFY_AUDIO_SETTINGS"
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.ACTIVITY_RECOGNITION"
       ],
       "package": "com.afi.appfromai"
     },
@@ -58,20 +60,20 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow AppFromAI to use the camera for photos, QR codes and torch in enabled modules.",
-          "microphonePermission": "Allow AppFromAI to use the microphone if a module requires it."
+          "cameraPermission": "Allow AppFromAi to use the camera for photos, QR codes and torch in enabled modules.",
+          "microphonePermission": "Allow AppFromAi to use the microphone if a module requires it."
         }
       ],
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow AppFromAI to use location only in enabled modules."
+          "locationWhenInUsePermission": "Allow AppFromAi to use location only in enabled modules."
         }
       ],
       [
         "expo-notifications",
         {
-          "icon": "./assets/icon.png",
+          "icon": "./assets/notification-icon.png",
           "color": "#111827"
         }
       ],
@@ -79,15 +81,15 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow AppFromAI to record audio through enabled modules."
+          "microphonePermission": "Allow AppFromAi to record audio through enabled modules."
         }
       ],
       "expo-asset",
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Allow AppFromAI to open the camera for photo modules.",
-          "photosPermission": "Allow AppFromAI to use photos selected by enabled modules.",
+          "cameraPermission": "Allow AppFromAi to open the camera for photo modules.",
+          "photosPermission": "Allow AppFromAi to use photos selected by enabled modules.",
           "microphonePermission": false
         }
       ],

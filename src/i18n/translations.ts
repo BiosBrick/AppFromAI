@@ -24,7 +24,6 @@ export type Strings = {
 
   // Settings screen
   settingsTitle: string;
-  sectionProvider: string;
   sectionInfo: string;
   appVersionLabel: string;
   securityNotice: string;
@@ -67,7 +66,6 @@ const it: Strings = {
   deleteConfirm: 'Elimina',
 
   settingsTitle: 'Impostazioni',
-  sectionProvider: 'Provider AI',
   sectionInfo: 'Informazioni',
   appVersionLabel: 'Versione app',
   securityNotice: 'Le app generate vengono controllate prima di essere eseguite e usano fotocamera, posizione, microfono e rete solo se lo consenti. I dati di ogni app restano separati, su questo dispositivo.',
@@ -106,7 +104,6 @@ const en: Strings = {
   deleteConfirm: 'Delete',
 
   settingsTitle: 'Settings',
-  sectionProvider: 'AI Provider',
   sectionInfo: 'Information',
   appVersionLabel: 'App version',
   securityNotice: 'Generated apps are checked before they run and use the camera, location, microphone and network only if you allow it. Each app’s data stays separate, on this device.',
@@ -145,7 +142,6 @@ const es: Strings = {
   deleteConfirm: 'Eliminar',
 
   settingsTitle: 'Ajustes',
-  sectionProvider: 'Proveedor IA',
   sectionInfo: 'Información',
   appVersionLabel: 'Versión de la app',
   securityNotice: 'Las apps generadas se comprueban antes de ejecutarse y usan cámara, ubicación, micrófono y red solo si lo permites. Los datos de cada app quedan separados, en este dispositivo.',
@@ -184,7 +180,6 @@ const fr: Strings = {
   deleteConfirm: 'Supprimer',
 
   settingsTitle: 'Réglages',
-  sectionProvider: 'Fournisseur IA',
   sectionInfo: 'Informations',
   appVersionLabel: 'Version de l\'app',
   securityNotice: 'Les apps générées sont vérifiées avant exécution et n’utilisent l’appareil photo, la position, le micro et le réseau que si tu l’autorises. Les données de chaque app restent séparées, sur cet appareil.',
@@ -223,7 +218,6 @@ const de: Strings = {
   deleteConfirm: 'Löschen',
 
   settingsTitle: 'Einstellungen',
-  sectionProvider: 'KI-Anbieter',
   sectionInfo: 'Informationen',
   appVersionLabel: 'App-Version',
   securityNotice: 'Erzeugte Apps werden vor dem Start geprüft und nutzen Kamera, Standort, Mikrofon und Netz nur mit deiner Erlaubnis. Die Daten jeder App bleiben getrennt auf diesem Gerät.',

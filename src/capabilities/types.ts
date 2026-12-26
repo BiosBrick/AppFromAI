@@ -10,6 +10,8 @@ export type MotherApi = {
   audioRecorder: {
     start: () => Promise<void>;
     stop: () => Promise<{ uri: string; durationMs?: number } | null>;
+    /** Rumore attorno al telefono, da 0 (silenzio) a 100 circa. Il primo ascolto avvia il microfono. */
+    getLevel: () => Promise<number>;
   };
   audioPlayer: {
     play: (uri: string) => Promise<{ durationMs?: number }>;
@@ -57,6 +59,8 @@ export type MotherApi = {
     getMagnetometer: () => Promise<Record<string, number>>;
     getBarometer: () => Promise<Record<string, number>>;
     getLight: () => Promise<Record<string, number>>;
+    /** Passi fatti dall'ultima chiamata. */
+    getSteps: () => Promise<{ steps: number }>;
   };
   /** mailto / tel / sms tramite sistema (nessun http generico). */
   linking: {
@@ -99,6 +103,11 @@ export type MotherApi = {
     speak: (text: string, opts?: { language?: string; pitch?: number; rate?: number }) => Promise<void>;
     stop: () => Promise<void>;
     isSpeaking: () => Promise<boolean>;
+  };
+  /** Suoni generati sul momento: nome ("bell"), nota ("C4") o melodia ("C4 E4 G4"). */
+  sound: {
+    play: (sound: string, opts?: { loop?: boolean }) => Promise<void>;
+    stop: () => Promise<void>;
   };
   /** Comunicazione tra moduli. */
   modules: {

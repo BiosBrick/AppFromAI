@@ -1,10 +1,16 @@
 import { reportGenAppError } from '../debug/genAppDebug';
 import { smokeTestModule } from '../modules/smokeTest';
-import { validateGeneratedModule } from '../modules/moduleValidator';
+import { findUnknownApi } from '../modules/wiringCheck';
+import { EMPTY_CANVAS, validateGeneratedModule } from '../modules/moduleValidator';
 import type { GeneratedModulePayload } from '../types/generatedModule';
+import { gameModeOf, isGameRequest, type GameMode } from './appSchema';
 import { buildCreatePrompt, buildRefinePrompt, buildRepairPrompt, buildSystemPrompt } from './modulePrompt';
-import { parseModelJson, readBlueprint, type Blueprint } from './parseResponse';
-import { chat, type ChatMessage, type ProviderConfig } from './providers';
+import { compileSpec, specOf } from '../blocks/compile';
+import { missingFrom, withRealSensors, withRightGame } from '../blocks/intent';
+import { specCreatePrompt, specRefinePrompt, specRepairPrompt, specSchema, specSystemPrompt } from '../blocks/spec';
+import { parseModelJson, readBlueprint, readSpecBlueprint, type Blueprint } from './parseResponse';
+import { chat, isLocal, type ChatMessage, type ProviderConfig } from './providers';
+import { confirmedRequest, missingPoints } from './proposal';
 import { AiError, type AiErrorCode } from './transport';
 
 export type GenerationPhase = 'thinking' | 'designing' | 'coding' | 'testing' | 'repairing';
@@ -22,12 +28,14 @@ export type GenerateOptions = {
   networkEnabled?: boolean;
   /** Se presente, il modulo viene modificato invece che creato da zero. */
   base?: GeneratedModulePayload;
+  /** I punti confermati dall'utente: l'app viene controllata uno per uno. */
+  points?: string[];
   signal?: AbortSignal;
   onProgress?: (p: GenerationProgress) => void;
 };
 
 export type GenerateResult =
-  | { ok: true; data: GeneratedModulePayload; attempts: number }
+  | { ok: true; data: GeneratedModulePayload; attempts: number; /** Punti confermati che nell'app non risultano. */ missing?: string[] }
   | { ok: false; code: AiErrorCode; error: string };
 
 const MAX_ATTEMPTS = 3;
@@ -37,7 +45,7 @@ const PROGRESS_INTERVAL_MS = 120;
 /** Interpreta, valida e collauda la risposta. Restituisce il problema da rimandare al modello, se c'è. */
 async function checkResponse(
   text: string
-): Promise<{ ok: true; module: GeneratedModulePayload } | { ok: false; problem: string }> {
+): Promise<{ ok: true; module: GeneratedModulePayload; warnings: string[] } | { ok: false; problem: string }> {
   let raw: unknown;
   try {
     raw = parseModelJson(text);
@@ -45,21 +53,123 @@ async function checkResponse(
     return { ok: false, problem: `The reply is not valid JSON: ${(e as Error).message}` };
   }
   const validated = validateGeneratedModule(raw);
-  if (!validated.ok) return { ok: false, problem: validated.error };
+  const code = String((raw as { code?: unknown } | null)?.code ?? '');
+  const fail = (problem: string) => ({ ok: false as const, problem: [problem, ...findUnknownApi(code)].join('\n- ') });
+  if (!validated.ok) return fail(validated.error);
   const smoke = await smokeTestModule(validated.module);
-  if (!smoke.ok) return { ok: false, problem: smoke.error };
-  return { ok: true, module: validated.module };
+  if (!smoke.ok) return fail(smoke.error);
+  return { ok: true, module: validated.module, warnings: [...smoke.warnings, ...findUnknownApi(validated.module.code)] };
 }
 
-export async function generateModule(request: string, opts: GenerateOptions): Promise<GenerateResult> {
+/** Confronta due errori ignorando valori e date, che cambiano a ogni prova. */
+const signature = (problem: string) => problem.replace(/\{.*?\}|\d+/g, '').slice(0, 160);
+
+/**
+ * Con un modello locale l'app nasce da una scheda: il modello decide contenuti e regole,
+ * il codice lo mette un motore già collaudato. `undefined` = la richiesta esce dai blocchi.
+ */
+async function generateFromSpec(request: string, opts: GenerateOptions): Promise<GenerateResult | undefined> {
+  const old = opts.base && specOf(opts.base.code);
+  if (opts.base && !old) return undefined;
+  const system = specSystemPrompt(opts.language);
+  const first: ChatMessage = { role: 'user', content: old ? specRefinePrompt(old, request) : specCreatePrompt(request) };
+  let messages = [first];
+  let blueprint: Blueprint = { nodes: [], codeChars: 0 };
+  let lastProblem = '';
+  /** App che funziona ma con qualche dubbio: resta valida se le correzioni non ne danno una migliore. */
+  let usable: GenerateResult | undefined;
+  let fewest = 0;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const report = (phase: GenerationPhase) => opts.onProgress?.({ phase, attempt, blueprint });
+    report(attempt === 1 ? 'thinking' : 'repairing');
+    let lastReport = 0;
+    let problem: string;
+    let text = '';
+    try {
+      text = await chat(opts.provider, {
+        system, messages, attempt, schema: specSchema, maxTokens: 6_000, signal: opts.signal,
+        onText: (partial) => {
+          if (Date.now() - lastReport < PROGRESS_INTERVAL_MS) return;
+          lastReport = Date.now();
+          const next = readSpecBlueprint(partial);
+          if (attempt === 1 || next.nodes.length >= blueprint.nodes.length) blueprint = next;
+          report(attempt > 1 ? 'repairing' : next.name ? 'designing' : 'thinking');
+        },
+      });
+      const reply = withRealSensors(parseModelJson(text) as { possible?: boolean });
+      const spec = old ? reply : withRightGame(request, reply);
+      if (spec.possible === false && !old) return undefined;
+      blueprint = readSpecBlueprint(text);
+      report('testing');
+      const built = compileSpec(spec, { language: opts.language });
+      const checked = built.ok ? validateGeneratedModule(built.module) : undefined;
+      if (built.ok && checked?.ok) {
+        // L'identità dell'app non cambia: i dati dell'utente sono legati a lei.
+        const module = opts.base ? { ...checked.module, manifest: { ...checked.module.manifest, id: opts.base.manifest.id } } : checked.module;
+        const smoke = await smokeTestModule(module);
+        const missing = smoke.ok && opts.points?.length ? await missingPoints(opts.points, spec, opts) : [];
+        const doubts = [...missing.map((p) => `The user was promised this, but the app does not do it: "${p}". Add what is needed.`), ...(old ? [] : missingFrom(request, spec)), ...built.doubts, ...(smoke.ok ? smoke.warnings : [])];
+        if (opts.signal?.aborted) throw new AiError('cancelled', 'Annullato');
+        if (smoke.ok) {
+          const done = { ok: true as const, data: module, attempts: attempt, ...(missing.length > 0 ? { missing } : {}) };
+          if (doubts.length === 0) return done;
+          if (!usable || doubts.length < fewest) { usable = done; fewest = doubts.length; }
+          if (attempt === MAX_ATTEMPTS) return usable;
+        }
+        problem = smoke.ok ? doubts.join('\n- ') : smoke.error;
+      } else {
+        problem = built.ok ? (checked && !checked.ok ? checked.error : '') : built.problem;
+        const saved = built.ok ? built : compileSpec(spec, { language: opts.language, salvage: true });
+        const ready = saved.ok && !built.ok ? validateGeneratedModule(saved.module) : undefined;
+        if (ready?.ok && (await smokeTestModule(ready.module)).ok) {
+          const module = opts.base ? { ...ready.module, manifest: { ...ready.module.manifest, id: opts.base.manifest.id } } : ready.module;
+          if (!usable) { usable = { ok: true, data: module, attempts: attempt }; fewest = 99; }
+          // Stesso errore di prima: insistere non serve.
+          if (signature(problem) === signature(lastProblem)) return usable;
+        }
+      }
+    } catch (e) {
+      if (e instanceof AiError && usable && !opts.signal?.aborted) return usable;
+      if (e instanceof AiError && e.code !== 'truncated') throw e;
+      problem = e instanceof AiError ? 'The reply was too long and got cut off: write a shorter spec.' : `The reply is not valid JSON: ${(e as Error).message}`;
+      text = '';
+    }
+    reportGenAppError('aiClient.spec', new Error(problem), { attempt });
+    messages = text && signature(problem) !== signature(lastProblem)
+      ? [first, { role: 'assistant', content: text }, { role: 'user', content: specRepairPrompt(problem) }]
+      : [{ role: 'user', content: `${first.content}\n\nAvoid these mistakes made in an earlier attempt:\n- ${problem}` }];
+    lastProblem = problem;
+  }
+  if (usable) return usable;
+  return old ? { ok: false, code: 'invalid', error: lastProblem } : undefined;
+}
+
+export async function generateModule(asked: string, opts: GenerateOptions): Promise<GenerateResult> {
+  const request = opts.points?.length ? confirmedRequest(asked, opts.points) : asked;
+  if (!isLocal(opts.provider)) return generateFromCode(request, opts);
+  try {
+    return (await generateFromSpec(request, opts)) ?? (await generateFromCode(request, opts));
+  } catch (e) {
+    const err = e instanceof AiError ? e : new AiError('request', (e as Error)?.message ?? String(e));
+    if (err.code !== 'cancelled') reportGenAppError('aiClient.ollama', err, { status: err.status });
+    return { ok: false, code: err.code, error: err.message };
+  }
+}
+
+async function generateFromCode(request: string, opts: GenerateOptions): Promise<GenerateResult> {
   const system = buildSystemPrompt({ language: opts.language, networkEnabled: opts.networkEnabled });
+  const local = isLocal(opts.provider);
   const first: ChatMessage = {
     role: 'user',
-    content: opts.base ? buildRefinePrompt(opts.base, request) : buildCreatePrompt(request),
+    content: opts.base ? buildRefinePrompt(opts.base, request) : buildCreatePrompt(request, local),
   };
+  // In una modifica conta l'app di partenza, che può essere già un gioco.
+  let game: GameMode = opts.base ? (isGameRequest(first.content) ? 'any' : 'none') : gameModeOf(request);
   let messages: ChatMessage[] = [first];
   let blueprint: Blueprint = { nodes: [], codeChars: 0 };
   let problem = '';
+  /** App che parte ma con punti dubbi: si consegna solo se le correzioni non ne danno una migliore. */
+  let usable: { module: GeneratedModulePayload; warnings: number; attempt: number } | undefined;
 
   try {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
@@ -72,6 +182,8 @@ export async function generateModule(request: string, opts: GenerateOptions): Pr
         text = await chat(opts.provider, {
           system,
           messages,
+          attempt,
+          game,
           signal: opts.signal,
           onText: (partial) => {
             const now = Date.now();
@@ -84,14 +196,17 @@ export async function generateModule(request: string, opts: GenerateOptions): Pr
           },
         });
       } catch (e) {
-        if (!(e instanceof AiError) || e.code !== 'truncated' || attempt === MAX_ATTEMPTS) throw e;
-        problem = e.message;
+        const retry = e instanceof AiError && e.code === 'truncated' && attempt < MAX_ATTEMPTS;
+        if (!retry && usable && !opts.signal?.aborted) break;
+        if (!retry) throw e;
+        problem = (e as AiError).message;
         messages = [{ role: 'user', content: `${first.content}\n\nYour previous reply was too long and got cut off. Write a more compact version.` }];
         continue;
       }
 
       if (!text.trim()) {
         problem = 'empty';
+        if (attempt === MAX_ATTEMPTS && usable) break;
         if (attempt === MAX_ATTEMPTS) return { ok: false, code: 'empty', error: 'Risposta vuota' };
         continue;
       }
@@ -100,12 +215,25 @@ export async function generateModule(request: string, opts: GenerateOptions): Pr
       report('testing');
       const checked = await checkResponse(text);
       if (opts.signal?.aborted) throw new AiError('cancelled', 'Annullato');
-      if (checked.ok) return { ok: true, data: checked.module, attempts: attempt };
+      if (checked.ok) {
+        const { module, warnings } = checked;
+        if (warnings.length === 0) return { ok: true, data: module, attempts: attempt };
+        if (!usable || warnings.length <= usable.warnings) usable = { module, warnings: warnings.length, attempt };
+      }
 
-      problem = checked.problem;
+      const previous = problem;
+      problem = checked.ok ? checked.warnings.map((w) => `- ${w}`).join('\n') : checked.problem;
+      if (problem.startsWith(EMPTY_CANVAS)) {
+        if (game === 'canvas') problem = 'The code defines actions, but this must be a real-time game on the canvas. Write plain browser JavaScript with no module.exports, no api and no actions: keep variables at the top level, listen to touches on canvas, and draw every frame on ctx inside a requestAnimationFrame loop.';
+        else game = 'none';
+      }
       reportGenAppError('aiClient.rejected', new Error(problem), { attempt });
-      messages = [first, { role: 'assistant', content: text }, { role: 'user', content: buildRepairPrompt(problem) }];
+      // Stesso errore due volte: rivedere il proprio codice lo fa solo ricopiare, meglio ripartire da zero.
+      messages = signature(problem) === signature(previous)
+        ? [{ role: 'user', content: `${first.content}\n\nAn earlier attempt was rejected for these problems. Write the app differently so that they cannot happen:\n${problem}` }]
+        : [first, { role: 'assistant', content: text }, { role: 'user', content: buildRepairPrompt(problem, local) }];
     }
+    if (usable) return { ok: true, data: usable.module, attempts: usable.attempt };
     return { ok: false, code: 'invalid', error: problem };
   } catch (e) {
     const err = e instanceof AiError ? e : new AiError('request', (e as Error)?.message ?? String(e));

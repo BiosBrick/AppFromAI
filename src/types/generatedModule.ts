@@ -122,12 +122,14 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
         placeholder: z.string().optional(),
         bind: z.string(),
         keyboardType: z.enum(['default', 'numeric', 'decimal-pad']).optional(),
+        action: z.string().optional(),
         style: uiStylePropsSchema.optional(),
       })
       .extend({ layout: uiLayoutPropsSchema.optional() }),
     z
       .object({
         type: z.literal('textarea'),
+        action: z.string().optional(),
         visibleWhen: z.string().optional(),
         id: z.string(),
         placeholder: z.string().optional(),
@@ -206,6 +208,7 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
       max: z.number().optional(),
       maxBind: z.string().optional(),
       variant: z.enum(['bar', 'ring']).optional(),
+      swellBind: z.string().optional(),
       label: z.string().optional(),
       color: z.string().optional(),
       size: z.number().optional(),
@@ -297,6 +300,9 @@ export const uiNodeSchema: ZodType<UiNode> = z.lazy(() => {
         id: z.string().optional(),
         statusBind: z.string().optional(),
       })
+      .extend({ layout: uiLayoutPropsSchema.optional() }),
+    z
+      .object({ type: z.literal('mirror'), visibleWhen: z.string().optional(), id: z.string().optional() })
       .extend({ layout: uiLayoutPropsSchema.optional() }),
     z
       .object({

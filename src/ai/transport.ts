@@ -1,6 +1,7 @@
 export type AiErrorCode =
   | 'noKey' | 'noUrl' | 'auth' | 'credit' | 'rate' | 'model' | 'server' | 'request'
-  | 'network' | 'timeout' | 'cancelled' | 'refusal' | 'truncated' | 'empty' | 'invalid';
+  | 'network' | 'timeout' | 'cancelled' | 'refusal' | 'truncated' | 'empty' | 'invalid'
+  | 'phoneEngine' | 'phoneModel' | 'phoneMemory' | 'phoneSpace' | 'phoneFile' | 'phoneDownload';
 
 export class AiError extends Error {
   constructor(public code: AiErrorCode, detail: string, public status?: number) {

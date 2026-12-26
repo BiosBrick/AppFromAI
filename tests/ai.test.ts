@@ -1,9 +1,10 @@
+import { appSchema, gameModeOf } from '../src/ai/appSchema';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { after, before, beforeEach, test } from 'node:test';
 import { generateModule, type GenerationProgress } from '../src/ai/aiClient';
 import { parseModelJson, readBlueprint } from '../src/ai/parseResponse';
-import { listProviderModels, type ProviderConfig } from '../src/ai/providers';
+import { closeJson, isLooping, listProviderModels, type ProviderConfig } from '../src/ai/providers';
 import { FakeXhr } from './fakeXhr';
 
 console.log = () => {};
@@ -69,7 +70,7 @@ beforeEach(() => { requests = []; replies = []; });
 
 const cfg = (provider: ProviderConfig['provider']): ProviderConfig => ({
   provider, ollamaUrl: base, ollamaModel: 'gemma:4b', openaiUrl: `${base}/v1`, openaiKey: 'k', openaiModel: 'm',
-  claudeBaseUrl: base, claudeApiKey: 'k', claudeModel: 'claude-sonnet-5-6',
+  claudeBaseUrl: base, claudeApiKey: 'k', claudeModel: 'claude-sonnet-5-6', phoneModel: 'e2b',
 });
 
 for (const provider of ['claude', 'openai', 'ollama'] as const) {
@@ -150,6 +151,9 @@ test('lists models for the connection check', async () => {
 test('typical malformed JSON is repaired', () => {
   assert.deepEqual(parseModelJson('Ecco:\n```json\n{"a":"x\ny","b":[1,2,],}\n``` fine }'), { a: 'x\ny', b: [1, 2] });
   assert.deepEqual(parseModelJson(`{"c":"it\\'s"}`), { c: "it's" });
+  assert.deepEqual(parseModelJson('{"a":[{"b":"} x"}'), { a: [{ b: '} x' }] });
+  assert.throws(() => parseModelJson('{"a":"cut'));
+  assert.deepEqual(parseModelJson('{"a":{"flex": 2"}},"b":[{"flex":1"}],"c":"x {"} fine'.replace('}},', '},')), { a: { flex: 2 }, b: [{ flex: 1 }], c: 'x {' });
 });
 
 test('blueprint reads an incomplete reply', () => {
@@ -157,4 +161,75 @@ test('blueprint reads an incomplete reply', () => {
   assert.equal(b.name, 'Spese');
   assert.deepEqual(b.nodes.map((n) => n.type), ['stat', 'button']);
   assert.equal(b.nodes[0].label, 'Totale');
+});
+
+test('blueprint keeps side-by-side components together', () => {
+  const b = readBlueprint('{"manifest":{},"ui":{"type":"screen","components":[{"type":"text","text":"a } {"},{"type":"box","direction":"row","components":[{"type":"button","text":"7"},{"type":"button","text":"8"}]},{"type":"button","text":"ok"}');
+  const [text, seven, eight, ok] = b.nodes;
+  assert.equal(text.row, undefined);
+  assert.ok(seven.row !== undefined && seven.row === eight.row);
+  assert.equal(ok.row, undefined);
+});
+
+const DEAD = app('return {};');
+
+/** Il modello dichiara che la richiesta non si può fare a blocchi: si passa al codice libero. */
+const NOT_BLOCKS = { text: '{"plan":"","possible":false,"name":"x","sections":[]}' };
+const blocks = (text: string, name = 'Suoni') => JSON.stringify({ plan: '', possible: true, name, icon: 'star', color: '#22c55e', data: [], sections: [{ title: 'Uno', items: [{ type: 'button', text: 'Suona', do: [{ act: 'sound', sound: 'bell' }] }, { type: 'text', text }] }] });
+
+test('local models fill in a spec: mistakes go back to them, changes keep the app identity', async () => {
+  replies = [{ text: blocks('{boh}') }, { text: blocks('Pronto') }];
+  const made = await generateModule('voglio un suono', { provider: cfg('ollama'), language: 'it' });
+  assert.ok(made.ok && made.attempts === 2);
+  assert.deepEqual(requests[0].body.format.required.slice(0, 2), ['plan', 'possible']);
+  assert.match(requests[1].body.messages[3].content, /"boh", which does not exist/);
+  replies = [{ text: blocks('Cambiato', 'Altro nome') }];
+  const changed = await generateModule('cambia', { provider: cfg('ollama'), base: made.data });
+  assert.ok(changed.ok && changed.data.manifest.id === 'suoni' && /Cambiato/.test(changed.data.code));
+  assert.match(requests[2].body.messages[1].content, /spec of an existing app[^]*Pronto/);
+});
+
+test('ollama gets a schema and a length limit, and falls back when schemas are not supported', async () => {
+  replies = [NOT_BLOCKS, { status: 400, text: 'invalid format: expected "json"' }, { text: GOOD }];
+  const r = await generateModule('demo', { provider: cfg('ollama') });
+  assert.ok(r.ok);
+  assert.deepEqual(requests[1].body.format.required, ['plan', 'manifest', 'ui', 'code']);
+  assert.ok(requests[0].body.options.num_predict > 0);
+  assert.equal(requests[0].body.think, false);
+  assert.equal(requests[2].body.format, 'json');
+});
+
+test('an app that starts but does nothing is sent back, and kept if no better one arrives', async () => {
+  replies = [NOT_BLOCKS, { text: DEAD }, { text: GOOD }];
+  const fixed = await generateModule('demo', { provider: cfg('ollama') });
+  assert.ok(fixed.ok && /è fatta/.test(fixed.data.code));
+  assert.match(requests[2].body.messages[3].content, /never changes anything/);
+  replies = [NOT_BLOCKS, { text: DEAD }, { text: BROKEN }, { text: 'not json' }];
+  const kept = await generateModule('demo', { provider: cfg('ollama') });
+  assert.ok(kept.ok && kept.attempts === 1);
+  replies = [NOT_BLOCKS, { text: DEAD }, { status: 500 }];
+  assert.ok((await generateModule('demo', { provider: cfg('ollama') })).ok);
+});
+
+test('endless repetition is recognised, similar rows are not', () => {
+  assert.equal(isLooping('inizio ' + 'Aggiungo un altro elemento alla lista degli esercizi. '.repeat(200)), true);
+  assert.equal(isLooping(`{"a":1${'\n    '.repeat(120)}`), true);
+  const keys = Array.from({ length: 80 }, (_, i) => `{"type":"button","id":"k${i}","text":"${i}","action":"press","actionInput":{"key":"${i}"},"layout":{"flex":1}}`).join(',');
+  assert.equal(isLooping(keys), false);
+});
+
+test('action games must use the canvas, other requests cannot', () => {
+  const variants = (r: string) => JSON.stringify(appSchema(gameModeOf(r)).properties);
+  assert.equal(gameModeOf('Un gioco spaziale: trascino l’astronave per schivare'), 'canvas');
+  assert.equal(gameModeOf('gioco per bambini: prendo le stelle'), 'canvas');
+  assert.equal(gameModeOf('gioco del tris'), 'none');
+  assert.equal(gameModeOf('segnapunti per quattro giocatori'), 'none');
+  assert.equal(gameModeOf('lista della spesa, trascino per ordinare'), 'none');
+  assert.ok(!variants('gioco arcade').includes('initialScreen'));
+  assert.ok(!variants('calcolatrice').includes('webGame'));
+});
+
+test('una risposta finita in soli spazi si chiude da sola', () => {
+  assert.equal(closeJson('{"a":[{"b":"x]"}  \n   '), '{"a":[{"b":"x]"}]}');
+  assert.equal(closeJson('{"a":[{"b":"x'), '');
 });

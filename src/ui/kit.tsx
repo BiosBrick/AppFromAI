@@ -6,7 +6,8 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { IconName } from './AppIcon';
-import { C, R } from './theme';
+import { Press } from './motion';
+import { C, DISPLAY, R } from './theme';
 
 type ButtonProps = {
   label: string;
@@ -19,38 +20,34 @@ type ButtonProps = {
 };
 
 export function Button({ label, icon, onPress, kind = 'primary', disabled, busy, style }: ButtonProps) {
-  const color = kind === 'primary' ? '#ffffff' : kind === 'secondary' ? C.text : C.primary;
+  const color = kind === 'primary' ? C.onPrimary : C.text;
   return (
-    <Pressable
+    <Press
       accessibilityRole="button"
-      accessibilityState={{ disabled: disabled || busy, busy }}
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: Boolean(disabled || busy), busy: Boolean(busy) }}
       disabled={disabled || busy}
       onPress={onPress}
-      style={({ pressed }) => [
+      style={[
         s.button,
-        kind === 'primary' && { backgroundColor: '#6655f0' },
-        kind === 'secondary' && { backgroundColor: C.raised, borderWidth: 1, borderColor: C.border },
-        { opacity: disabled ? 0.45 : pressed ? 0.8 : 1 },
+        kind === 'primary' && { backgroundColor: C.primary },
+        kind === 'secondary' && { backgroundColor: 'rgba(255,255,255,0.13)' },
+        disabled && { opacity: 0.45 },
         style,
       ]}
     >
-      {busy ? <ActivityIndicator color={color} size="small" /> : icon ? <Ionicons name={icon} size={19} color={color} /> : null}
+      {busy ? <ActivityIndicator color={color} size="small" /> : icon ? <Ionicons name={icon} size={20} color={color} /> : null}
       <Text style={[s.buttonText, { color }]}>{label}</Text>
-    </Pressable>
+    </Press>
   );
 }
 
 export function Chip({ label, icon, on, onPress }: { label: string; icon?: IconName; on?: boolean; onPress: () => void }) {
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected: on }}
-      onPress={onPress}
-      style={({ pressed }) => [s.chip, on && s.chipOn, pressed && { opacity: 0.7 }]}
-    >
-      {icon ? <Ionicons name={icon} size={17} color={on ? C.text : C.muted} /> : null}
-      <Text style={s.chipText}>{label}</Text>
-    </Pressable>
+    <Press accessibilityRole="button" accessibilityState={{ selected: on }} onPress={onPress} style={[s.chip, on && s.chipOn]}>
+      {icon ? <Ionicons name={icon} size={17} color={on ? C.onPrimary : C.text} /> : null}
+      <Text style={[s.chipText, on && { color: C.onPrimary }]}>{label}</Text>
+    </Press>
   );
 }
 
@@ -78,31 +75,28 @@ export function MenuRow({ icon, label, danger, onPress }: { icon: IconName; labe
   return (
     <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [s.menuRow, pressed && { backgroundColor: C.raised }]}>
       <Ionicons name={icon} size={21} color={danger ? C.error : C.muted} />
-      <Text style={{ color, fontSize: 16, fontWeight: '500', flex: 1 }}>{label}</Text>
+      <Text style={{ color, fontSize: 17, fontWeight: '600', flex: 1 }}>{label}</Text>
     </Pressable>
   );
 }
 
 export const inputStyle = {
-  backgroundColor: C.bg, borderRadius: R.md, borderWidth: 1, borderColor: C.border,
-  paddingHorizontal: 16, paddingVertical: 14, color: C.text, fontSize: 16,
+  backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: R.md,
+  paddingHorizontal: 18, paddingVertical: 16, color: C.text, fontSize: 17,
 } as const;
 
 const s = StyleSheet.create({
-  button: { minHeight: 50, paddingHorizontal: 20, borderRadius: R.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
-  buttonText: { fontSize: 16, fontWeight: '700', flexShrink: 1, textAlign: 'center' },
-  chip: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 15, borderRadius: 22,
-    backgroundColor: C.surface, borderWidth: 1, borderColor: C.border,
-  },
-  chipOn: { backgroundColor: C.primarySoft, borderColor: C.primary },
-  chipText: { color: C.text, fontSize: 15, fontWeight: '500' },
-  backdrop: { flex: 1, backgroundColor: 'rgba(3,5,10,0.68)' },
+  button: { minHeight: 56, paddingHorizontal: 22, borderRadius: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  buttonText: { fontSize: 17, fontWeight: '800', flexShrink: 1, textAlign: 'center' },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, paddingHorizontal: 17, paddingVertical: 10, borderRadius: 23, backgroundColor: 'rgba(255,255,255,0.13)' },
+  chipOn: { backgroundColor: C.primary },
+  chipText: { color: C.text, fontSize: 15, fontWeight: '600', flexShrink: 1 },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)' },
   sheet: {
-    backgroundColor: C.surface, borderTopLeftRadius: R.lg, borderTopRightRadius: R.lg, paddingHorizontal: 20, paddingTop: 10,
+    backgroundColor: C.surface, borderTopLeftRadius: R.xl, borderTopRightRadius: R.xl, paddingHorizontal: 20, paddingTop: 10,
     gap: 16, maxHeight: '85%', width: '100%', maxWidth: 640, alignSelf: 'center',
   },
-  handle: { width: 38, height: 4, borderRadius: 2, backgroundColor: C.border, alignSelf: 'center' },
-  sheetTitle: { color: C.text, fontSize: 20, fontWeight: '700' },
-  menuRow: { flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 52, paddingHorizontal: 8, borderRadius: R.sm },
+  handle: { width: 44, height: 5, borderRadius: 3, backgroundColor: '#4a4a57', alignSelf: 'center' },
+  sheetTitle: { ...DISPLAY, fontSize: 28, lineHeight: 32 },
+  menuRow: { flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 58, paddingHorizontal: 10, borderRadius: R.sm },
 });

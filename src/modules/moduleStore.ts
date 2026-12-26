@@ -132,7 +132,7 @@ export async function updateModuleStyle(id: string, newUi: StoredModule['ui']): 
     }));
 }
 
-/** JSON portabile: si può incollare in un'altra installazione di AppFromAI. */
+/** JSON portabile: si può incollare in un'altra installazione di AppFromAi. */
 export function exportModule(m: StoredModule): string {
     return JSON.stringify({ manifest: { ...m.manifest, name: m.name }, ui: m.ui, code: m.code }, null, 2);
 }

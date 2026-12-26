@@ -21,7 +21,7 @@ export type UiLayoutProps = {
   textAlign?: 'left' | 'center' | 'right';
 };
 
-/** Palette colori del modulo — tutti i token sono opzionali (il default è il tema AppFromAI). */
+/** Palette colori del modulo — tutti i token sono opzionali (il default è il tema AppFromAi). */
 export type UiTheme = {
   bg?: string;
   surface?: string;
@@ -86,10 +86,12 @@ export type UiNode = Conditional & (
       placeholder?: string;
       bind: string;
       keyboardType?: 'default' | 'numeric' | 'decimal-pad';
+      /** Action chiamata poco dopo ogni modifica. */
+      action?: string;
       layout?: UiLayoutProps;
       style?: UiStyleProps;
     }
-  | { type: 'textarea'; id: string; placeholder?: string; bind: string; layout?: UiLayoutProps; style?: UiStyleProps }
+  | { type: 'textarea'; id: string; placeholder?: string; bind: string; action?: string; layout?: UiLayoutProps; style?: UiStyleProps }
   | {
       type: 'button';
       id: string;
@@ -153,6 +155,8 @@ export type UiNode = Conditional & (
       /** Bind del massimo, se varia. */
       maxBind?: string;
       variant?: 'bar' | 'ring';
+      /** Bind 0-100: un cerchio pieno che si gonfia e si sgonfia dentro l'anello. */
+      swellBind?: string;
       /** Testo al centro/sopra: supporta {{bind}}. */
       label?: string;
       color?: string;
@@ -202,6 +206,7 @@ export type UiNode = Conditional & (
   | { type: 'card'; id?: string; components: UiNode[]; layout?: UiLayoutProps; style?: UiStyleProps }
   | { type: 'image'; id?: string; bind: string; height?: number; layout?: UiLayoutProps }
   | { type: 'audioRecorder'; id?: string; statusBind?: string; layout?: UiLayoutProps }
+  | { /** Fotocamera frontale dal vivo, con cornice luminosa. */ type: 'mirror'; id?: string; layout?: UiLayoutProps }
   | { type: 'qrScanner'; id?: string; hint?: string; layout?: UiLayoutProps }
   | {
       /** Ticker gestito dall'host: chiama tickAction a intervalli regolari. Non renderizza UI visibile. */

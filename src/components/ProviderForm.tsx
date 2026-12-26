@@ -3,15 +3,16 @@ import { Linking, ScrollView, StyleSheet, Text, TextInput, View, type TextInputP
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { listProviderModels } from '../ai/providers';
+import { isProviderReady, listProviderModels } from '../ai/providers';
 import { AiError } from '../ai/transport';
 import { useI18n } from '../i18n/useI18n';
 import { useSettings } from '../settings/SettingsContext';
-import type { AppSettings } from '../settings/settingsStore';
+import type { AppSettings, RemoteProvider } from '../settings/settingsStore';
+import { BackToSettings } from './BackToSettings';
 import { Button, Chip, inputStyle } from '../ui/kit';
 import { C, R } from '../ui/theme';
 
-type TextKey = Exclude<keyof AppSettings, 'provider' | 'language'>;
+type TextKey = Exclude<keyof AppSettings, 'provider' | 'language' | 'phoneModel' | 'lastRemote'>;
 
 type Config = {
   name: string;
@@ -24,7 +25,7 @@ type Config = {
   suggestions: string[];
 };
 
-export const PROVIDERS: Record<AppSettings['provider'], Config> = {
+export const PROVIDERS: Record<RemoteProvider, Config> = {
   claude: {
     name: 'Claude', url: 'claudeBaseUrl', urlPlaceholder: 'https://api.anthropic.com/v1',
     key: 'claudeApiKey', keyPlaceholder: 'sk-ant-…', keyPage: 'https://platform.claude.com/settings/keys',
@@ -40,7 +41,7 @@ export const PROVIDERS: Record<AppSettings['provider'], Config> = {
 
 type Result = { ok: boolean; text: string } | null;
 
-export function ProviderForm({ provider }: { provider: AppSettings['provider'] }) {
+export function ProviderForm({ provider }: { provider: RemoteProvider }) {
   const { settings, updateSettings } = useSettings();
   const { x } = useI18n();
   const router = useRouter();
@@ -48,7 +49,8 @@ export function ProviderForm({ provider }: { provider: AppSettings['provider'] }
   const [result, setResult] = useState<Result>(null);
   const [models, setModels] = useState<string[]>([]);
   const cfg = PROVIDERS[provider];
-  const active = settings.provider === provider;
+  const usable = isProviderReady({ ...settings, provider });
+  const active = settings.provider === provider && usable;
   const choices = models.length > 0 ? models : cfg.suggestions;
 
   const set = (key: TextKey, value: string) => {
@@ -61,6 +63,7 @@ export function ProviderForm({ provider }: { provider: AppSettings['provider'] }
     setResult(null);
     try {
       const found = await listProviderModels({ ...settings, provider });
+      if (provider === 'ollama') updateSettings({ ollamaChecked: settings.ollamaUrl });
       setModels(found.slice(0, 60));
       const known = found.length === 0 || found.some((m) => m === settings[cfg.model] || m.startsWith(`${settings[cfg.model]}-20`) || m === `${settings[cfg.model]}:latest`);
       setResult(known ? { ok: true, text: x.testOk(found.length) } : { ok: false, text: x.modelMissing });
@@ -80,6 +83,9 @@ export function ProviderForm({ provider }: { provider: AppSettings['provider'] }
       />
     </View>
   );
+
+  // Col modello sul telefono attivo le altre AI non si usano: prima si cambia la scelta nelle impostazioni.
+  if (settings.provider === 'phone') return <BackToSettings />;
 
   const urlHint = provider === 'ollama' ? x.ollamaUrlHint : provider === 'openai' ? x.openAiUrlHint : null;
 
@@ -123,7 +129,7 @@ export function ProviderForm({ provider }: { provider: AppSettings['provider'] }
               <Text style={{ color: C.success, fontSize: 16, fontWeight: '600' }}>{x.active}</Text>
             </View>
           ) : (
-            <Button label={x.use(cfg.name)} onPress={() => { updateSettings({ provider }); router.back(); }} />
+            <Button label={x.use(cfg.name)} disabled={!usable} onPress={() => { updateSettings({ provider }); if (router.canGoBack()) router.back(); else router.replace('/(tabs)/settings'); }} />
           )}
         </View>
       </ScrollView>

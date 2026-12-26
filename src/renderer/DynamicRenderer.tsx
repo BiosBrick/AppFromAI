@@ -8,6 +8,7 @@ import { runAction, tryCompileModuleActions, type CompiledActions } from '../mod
 import { buildInitialState, collectActions, hasWebGameNode, looksLikeWebGameCode, missingControlValues } from '../modules/uiTree';
 import { renderNode, resolveTheme, type ResolvedTheme } from './components';
 import { useI18n } from '../i18n/useI18n';
+import { crown, gradient } from '../ui/theme';
 
 type TimerUiNode = Extract<UiNode, { type: 'timer' }>;
 
@@ -38,13 +39,14 @@ type Props = {
   code: string;
   motherApi: MotherApi;
   webGameAllowNetwork?: boolean;
+  cameraAllowed?: boolean;
   /** Titolo già mostrato dall'host. */
   title?: string;
   /** Avvisa l'host di un errore, così può proporre la riparazione con l'AI. */
   onProblem?: (message: string) => void;
 };
 
-export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = false, title, onProblem }: Props) {
+export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = false, cameraAllowed = false, title, onProblem }: Props) {
   const { t } = useI18n();
   const isWebGame = useMemo(() => hasWebGameNode(ui) || looksLikeWebGameCode(code), [ui, code]);
 
@@ -203,8 +205,13 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
     hasError: Boolean(error),
     webgameCode: isWebGame ? code : undefined,
     webGameAllowNetwork,
+    cameraAllowed,
     // Con una sola schermata il titolo è già nell'intestazione, anche dopo una rinomina.
     hostTitle: isNavigator ? title : nodeTitle,
+    gameBest: {
+      load: async () => Number(await motherApi.storage.load('_best')) || 0,
+      save: (best: number) => { void motherApi.storage.save('_best', best).catch(() => undefined); },
+    },
     onGameError: (message: string) => fail('DynamicRenderer.webGame', new Error(message), {}),
   };
 
@@ -303,12 +310,12 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.bg }]}>
+    <View style={[styles.root, { backgroundColor: theme.bg }, !isWebGame && gradient(`linear-gradient(180deg, ${crown(theme)}, ${theme.bg} 420px)`)]}>
       {/* Back button for navigator */}
       {isNavigator && canGoBack && (
         <Pressable style={styles.backBtn} onPress={() => onNavigate('__back')}>
-          <Ionicons name="arrow-back" size={20} color={theme.primary} />
-          <Text style={[styles.backText, { color: theme.primary }]}>{t.back}</Text>
+          <Ionicons name="arrow-back" size={20} color={theme.text} />
+          <Text style={[styles.backText, { color: theme.text }]}>{t.back}</Text>
         </Pressable>
       )}
 
@@ -330,7 +337,7 @@ export function DynamicRenderer({ ui, code, motherApi, webGameAllowNetwork = fal
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  scroll: { padding: 16, paddingBottom: 40 },
+  scroll: { padding: 18, paddingBottom: 48, width: '100%', maxWidth: 720, alignSelf: 'center' },
   backBtn: {
     flexDirection: 'row',
     alignItems: 'center',
