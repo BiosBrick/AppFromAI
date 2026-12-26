@@ -28,17 +28,17 @@ It works with a model on your own computer, with OpenAI or with Claude. Running 
 
 <table align="center">
   <tr>
-    <td align="center" valign="top">
+    <td align="center" valign="top" width="33%">
       <img src="docs/screenshots/v2-create.png" width="226" alt="Create screen with a text box" /><br/>
       <b>1. Describe it</b><br/>
       <sub>In your own words</sub>
     </td>
-    <td align="center" valign="top">
+    <td align="center" valign="top" width="33%">
       <img src="docs/screenshots/v2-plan.png" width="226" alt="The plan the AI proposes, as a list of points" /><br/>
       <b>2. Check the plan</b><br/>
       <sub>Remove, add or correct any point</sub>
     </td>
-    <td align="center" valign="top">
+    <td align="center" valign="top" width="33%">
       <img src="docs/screenshots/v2-referee.png" width="226" alt="The finished referee app with whistle, bell, stopwatch and score" /><br/>
       <b>3. Use it</b><br/>
       <sub>Saved on your phone</sub>
@@ -58,17 +58,17 @@ It works with a model on your own computer, with OpenAI or with Claude. Running 
 
 <table align="center">
   <tr>
-    <td align="center" valign="top">
+    <td align="center" valign="top" width="33%">
       <img src="docs/screenshots/v2-water.png" width="226" alt="Water tracker with a progress ring" /><br/>
       <b>Trackers</b><br/>
       <sub>Built from one sentence</sub>
     </td>
-    <td align="center" valign="top">
+    <td align="center" valign="top" width="33%">
       <img src="docs/screenshots/v2-game.png" width="226" alt="Neon Breakout arcade game" /><br/>
       <b>Games</b><br/>
       <sub>Neon Breakout is included</sub>
     </td>
-    <td align="center" valign="top">
+    <td align="center" valign="top" width="33%">
       <img src="docs/screenshots/v2-settings.png" width="226" alt="Settings: choose who creates your apps" /><br/>
       <b>Your choice of AI</b><br/>
       <sub>Local or online</sub>
@@ -154,17 +154,13 @@ Creating apps with the AI on the phone may be slow or fail, and it does not work
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A["Your sentence"] --> B["Plan"]
-    B -->|"you confirm"| C["Spec"]
-    C --> D["Engine builds the app"]
-    D --> E["Rehearsal"]
-    E -->|"passed"| F["Your app"]
-    E -->|"exact error"| C
-```
+1. **Plan.** The AI turns your sentence into a list of points. You confirm or correct them.
+2. **Spec.** The AI describes the app: sections, lists, formulas, buttons and effects.
+3. **Build.** The engine creates the app from tested blocks, with no AI-written code.
+4. **Rehearsal.** The app is used automatically. If something is wrong, the exact cause goes back to the AI.
+5. **Ready.** The app is saved on your phone.
 
-This is the path for local models: the AI fills in a spec and the engine builds the app from tested blocks. OpenAI and Claude, and requests that do not fit the spec, use generated JavaScript, which is checked and tried out before it is saved.
+This is the path for local models. OpenAI and Claude, and requests that do not fit the spec, use generated JavaScript, which is checked and tried out before it is saved.
 
 The [architecture guide](./docs/ARCHITECTURE.md) covers the module format, the full list of capabilities, the sandbox and the project structure.
 
